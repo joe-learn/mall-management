@@ -37,8 +37,8 @@ function AppRoutes() {
       } />
      <Route path="/admin" element={<AdminDashboard />} />
       <Route path="*" element={
-        <Navigate to={!user ? '/login' : profile?.role === 'admin' ? '/admin' : '/shift'} replace />
-      } />
+  <Navigate to={!user ? '/login' : profile?.role === 'admin' ? '/admin' : '/shift'} replace />
+} />
     </Routes>
   )
 }
