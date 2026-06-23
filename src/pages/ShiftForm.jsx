@@ -436,7 +436,7 @@ localStorage.setItem('transferWalletIndex', transferWallet)
           {/* ٤. خانة المبلغ كبيرة */}
           <div>
             <label style={styles.transferLabel}>المبلغ</label>
-            <input style={styles.transferInputLarge} type="number" placeholder="0"
+            <input style={styles.transferInputLarge} type="number" placeholder=""
               value={transferAmount} onChange={e => setTransferAmount(e.target.value)} />
           </div>
 
@@ -731,7 +731,7 @@ localStorage.removeItem('transferWalletIndex')
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>المبلغ</label>
-                  <input style={styles.input3d} type="number" placeholder="0"
+                  <input style={styles.input3d} type="number" placeholder=""
                     value={newInstapay.amount} onChange={e => setNewInstapay({ ...newInstapay, amount: e.target.value })} />
                 </div>
                 <div style={{ flex: 2 }}>

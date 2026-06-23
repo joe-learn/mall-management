@@ -140,11 +140,31 @@ export default function AdminDashboard() {
   }
 
   async function deleteEmployee(id) {
-    if (!window.confirm('هل تريد حذف هذا الموظف؟')) return
-    await supabaseAdmin.auth.admin.deleteUser(id)
-    await supabase.from('users').delete().eq('id', id)
-    setEmployees(employees.filter(e => e.id !== id))
+  if (!window.confirm('هل تريد حذف هذا الموظف؟')) return
+  
+  // مسح كل الداتا المرتبطة أولاً
+  const { data: empShifts } = await supabase
+    .from('shifts').select('id').eq('employee_id', id)
+  
+  if (empShifts?.length) {
+    const shiftIds = empShifts.map(s => s.id)
+    await Promise.all([
+      supabase.from('fawry').delete().in('shift_id', shiftIds),
+      supabase.from('drawer').delete().in('shift_id', shiftIds),
+      supabase.from('wallets').delete().in('shift_id', shiftIds),
+      supabase.from('instagram').delete().in('shift_id', shiftIds),
+      supabase.from('drawer_movements').delete().in('shift_id', shiftIds),
+      supabase.from('sim_numbers').delete().in('shift_id', shiftIds),
+      supabase.from('transfers').delete().in('shift_id', shiftIds),
+      supabase.from('instapay_transactions').delete().in('shift_id', shiftIds),
+    ])
+    await supabase.from('shifts').delete().eq('employee_id', id)
   }
+
+  await supabase.from('users').delete().eq('id', id)
+  await supabaseAdmin.auth.admin.deleteUser(id)
+  setEmployees(employees.filter(e => e.id !== id))
+}
 
   if (loading) return <div style={styles.center}>جاري التحميل...</div>
 
