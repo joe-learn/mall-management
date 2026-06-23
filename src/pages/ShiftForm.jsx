@@ -108,11 +108,12 @@ export default function ShiftForm() {
     }
     setLoading(false)
     // استرجاع التحويل المعلق بعد الرجوع
-const savedPending = sessionStorage.getItem('pendingTransfer')
-const savedWalletIndex = sessionStorage.getItem('transferWalletIndex')
+const savedPending = localStorage.getItem('pendingTransfer')
+const savedWalletIndex = localStorage.getItem('transferWalletIndex')
 if (savedPending && savedWalletIndex) {
   setPendingTransfer(JSON.parse(savedPending))
   setTransferWallet(Number(savedWalletIndex))
+  loadTransfers(Number(savedWalletIndex))
 }
   }
 
@@ -310,9 +311,8 @@ function initiateCall() {
 
   const pending = { sim, network, to_number: transferPhone, amount: Number(transferAmount), walletIndex: transferWallet }
   setPendingTransfer(pending)
-  sessionStorage.setItem('pendingTransfer', JSON.stringify(pending))
-  sessionStorage.setItem('transferWalletIndex', transferWallet)
-
+  localStorage.setItem('pendingTransfer', JSON.stringify(pending))
+localStorage.setItem('transferWalletIndex', transferWallet)
   const ussd = `${network.code}${transferPhone}*${transferAmount}#`
   window.open(`tel:${encodeURIComponent(ussd)}`, '_blank')
 }
@@ -330,8 +330,8 @@ function initiateCall() {
     }).select().single()
     setTransfers([saved, ...transfers])
     setPendingTransfer(null)
-    sessionStorage.removeItem('pendingTransfer')
-    sessionStorage.removeItem('transferWalletIndex')
+    localStorage.removeItem('pendingTransfer')
+    localStorage.removeItem('transferWalletIndex')
     setTransferPhone('')
     setTransferAmount('')
   }
@@ -450,8 +450,8 @@ function initiateCall() {
                 </button>
                 <button style={{ ...styles.confirmNoBtn }} onClick={() => {
   setPendingTransfer(null)
-  sessionStorage.removeItem('pendingTransfer')
-  sessionStorage.removeItem('transferWalletIndex')
+  localStorage.removeItem('pendingTransfer')
+localStorage.removeItem('transferWalletIndex')
 }}>
   ❌ اتكنسل
 </button>
