@@ -881,7 +881,7 @@ const styles = {
   ussdLabel: { fontSize: '13px', color: '#888', marginBottom: '8px' },
   ussdCode: { fontSize: '24px', fontWeight: 'bold', letterSpacing: '2px' },
   // ٥. زرار التحويل واضح
-  transferBtn: { padding: '20px', backgroundColor: '#00b0ff', color: C.white, border: 'none', borderRadius: '14px', fontSize: '22px', cursor: 'pointer', fontWeight: 'bold', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 6px 15px rgba(0,176,255,0.4)' },
+  transferBtn: { padding: '20px', backgroundColor: '#1212cc', color: C.white, border: 'none', borderRadius: '14px', fontSize: '22px', cursor: 'pointer', fontWeight: 'bold', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 6px 15px rgba(0,176,255,0.4)' },
   // ١. تأكيد التحويل
   confirmBox: { backgroundColor: '#fff8e1', borderRadius: '14px', padding: '20px', border: '2px solid #ffc107' },
   confirmYesBtn: { flex: 1, padding: '14px', backgroundColor: '#2e7d32', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
