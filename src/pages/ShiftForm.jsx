@@ -295,15 +295,22 @@ export default function ShiftForm() {
 
   // ١. فتح الاتصال بدون تسجيل
   function initiateCall() {
-    if (!transferAmount) { alert('اكتب المبلغ أول'); return }
-    if (!transferPhone) { alert('اكتب رقم المستلم'); return }
-    const sim = sims[transferWallet]
-    const network = getNetworkInfo(sim)
-    if (!network) { alert('رقم الشريحة مش معروف'); return }
-    setPendingTransfer({ sim, network, to_number: transferPhone, amount: Number(transferAmount) })
-    const ussd = `${network.code}${transferPhone}*${transferAmount}#`
-    window.location.href = `tel:${encodeURIComponent(ussd)}`
-  }
+  if (!transferAmount) { alert('اكتب المبلغ أول'); return }
+  if (!transferPhone) { alert('اكتب رقم المستلم'); return }
+  const sim = sims[transferWallet]
+  const network = getNetworkInfo(sim)
+  if (!network) { alert('رقم الشريحة مش معروف'); return }
+  
+  setPendingTransfer({ sim, network, to_number: transferPhone, amount: Number(transferAmount) })
+  
+  const ussd = `${network.code}${transferPhone}*${transferAmount}#`
+  
+  const iframe = document.createElement('iframe')
+  iframe.style.display = 'none'
+  iframe.src = `tel:${encodeURIComponent(ussd)}`
+  document.body.appendChild(iframe)
+  setTimeout(() => document.body.removeChild(iframe), 3000)
+}
 
   // ١. تأكيد التحويل وتسجيله
   async function confirmTransfer() {
