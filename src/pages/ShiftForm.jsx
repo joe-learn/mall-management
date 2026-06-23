@@ -90,7 +90,7 @@ export default function ShiftForm() {
         setLastSaved(new Date())
         setTimeout(() => setLastSaved(null), 2000)
       }
-    }, 1500)
+    }, 5000)
   }, [shift?.id, fawry, drawerOpening, drawerClosing, wallets, instagram, sims])
 
 async function openOrGetShift() {
