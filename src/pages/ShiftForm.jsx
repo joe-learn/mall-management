@@ -93,40 +93,68 @@ export default function ShiftForm() {
     }, 1500)
   }, [shift?.id, fawry, drawerOpening, drawerClosing, wallets, instagram, sims])
 
-  async function openOrGetShift() {
-    setLoading(true)
-    const today = new Date().toISOString().split('T')[0]
-    const { data: existing } = await supabase
-      .from('shifts').select('*')
-      .eq('employee_id', profile.id)
-      .eq('date', today)
-      .order('start_time', { ascending: false })
-      .limit(1).maybeSingle()
-    if (existing) {
-      setShift(existing)
-      if (existing.status === 'open') await loadShiftData(existing.id)
+async function openOrGetShift() {
+  setLoading(true)
+  const today = new Date().toISOString().split('T')[0]
+
+  // جيب كل ورديات الموظف النهارده
+  const { data: todayShifts } = await supabase
+    .from('shifts')
+    .select('*')
+    .eq('employee_id', profile.id)
+    .eq('date', today)
+    .order('shift_number', { ascending: false })
+
+  if (todayShifts?.length > 0) {
+    const lastShift = todayShifts[0]
+    setShift(lastShift)
+    if (lastShift.status === 'open') {
+      await loadShiftData(lastShift.id)
     }
-    setLoading(false)
-    // استرجاع التحويل المعلق بعد الرجوع
-const savedPending = localStorage.getItem('pendingTransfer')
-const savedWalletIndex = localStorage.getItem('transferWalletIndex')
-if (savedPending && savedWalletIndex) {
-  setPendingTransfer(JSON.parse(savedPending))
-  setTransferWallet(Number(savedWalletIndex))
-  loadTransfers(Number(savedWalletIndex))
+  }
+  setLoading(false)
 }
+
+async function startShift() {
+  const today = new Date().toISOString().split('T')[0]
+
+  // شوف كام وردية عمل النهارده
+  const { data: todayShifts } = await supabase
+    .from('shifts')
+    .select('*')
+    .eq('employee_id', profile.id)
+    .eq('date', today)
+
+  const count = todayShifts?.length || 0
+
+  // لو عمل ٣ ورديات خلاص
+  if (count >= 3) {
+    alert('وصلت للحد الأقصى — ٣ ورديات في اليوم')
+    return
   }
 
-  async function startShift() {
-    const today = new Date().toISOString().split('T')[0]
-    const { data: newShift, error } = await supabase
-      .from('shifts')
-      .upsert(
-        { employee_id: profile.id, branch_id: profile.branch_id, date: today, start_time: new Date().toISOString(), status: 'open' },
-        { onConflict: 'employee_id,date' }
-      ).select().single()
-    if (!error) setShift(newShift)
+  // لو في وردية مفتوحة متفتحش تانية
+  const openShift = todayShifts?.find(s => s.status === 'open')
+  if (openShift) {
+    setShift(openShift)
+    await loadShiftData(openShift.id)
+    return
   }
+
+  const { data: newShift } = await supabase
+    .from('shifts')
+    .insert({
+      employee_id: profile.id,
+      branch_id: profile.branch_id,
+      date: today,
+      start_time: new Date().toISOString(),
+      status: 'open',
+      shift_number: count + 1
+    })
+    .select().single()
+
+  if (newShift) setShift(newShift)
+}
 
   async function loadShiftData(shiftId) {
     const [fawryData, drawerData, movementsData, walletsData, instaData, simsData, instapayData] = await Promise.all([
@@ -356,7 +384,7 @@ localStorage.setItem('transferWalletIndex', transferWallet)
       <div style={styles.startContainer}>
         <p style={styles.startDate}>{currentTime.toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
         <p style={styles.startTime}>{currentTime.toLocaleTimeString('ar-EG')}</p>
-        <button style={styles.startBtn} onClick={startShift}>بدء الوردية</button>
+        <button style={styles.startBtn} onClick={startShift}> بدء الوردية </button>
       </div>
     </div>
   )
@@ -645,7 +673,7 @@ localStorage.removeItem('transferWalletIndex')
               const sim = sims[i]
               const network = getNetworkInfo(sim)
               return (
-                <div key={i} style={{ ...styles.card, borderTop: `4px solid ${network?.color || C.blue}` }}>
+                <div key={i} style={{ ...styles.card, borderRight: `4px solid ${network?.color || C.blue}`,boxShadow: `0 4px 15px ${network?.color || C.blue}30`}}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                     <p style={styles.machineName}>{wallet.wallet_name}</p>
                     {sim ? (
@@ -863,13 +891,14 @@ const styles = {
   activeTab: { color: C.white, backgroundColor: C.blue },
   content: { padding: '16px' },
   sectionTitle: { fontSize: '20px', fontWeight: 'bold', marginBottom: '14px', color: C.blue },
-  card: { backgroundColor: C.white, borderRadius: '14px', padding: '18px', marginBottom: '14px', boxShadow: '0 4px 12px rgba(26,26,238,0.1)' },
+  card: { backgroundColor: C.white, borderRadius: '14px', padding: '18px', marginBottom: '14px', boxShadow: '0 4px 15px rgba(26,26,238,0.15), 0 1px 4px rgba(26,26,238,0.08)' },
   machineName: { fontWeight: 'bold', fontSize: '18px', margin: 0, color: C.blue },
   row: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
   fieldGroup: { flex: 1, minWidth: '80px' },
-  label: { display: 'block', fontSize: '13px', color: '#888', marginBottom: '6px' },
+  label: { display: 'block', fontSize: '15px', color: '#555', marginBottom: '6px', fontWeight: 'bold' },
   // ٦. input 3D
-  input3d: { width: '100%', padding: '14px', fontSize: '20px', borderRadius: '12px', border: '1px solid #c5c5f0', textAlign: 'center', outline: 'none', boxSizing: 'border-box', backgroundColor: '#fff', boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.1), 0 2px 4px rgba(255,255,255,0.8)', fontWeight: 'bold', color: '#222' },
+ input3d: { 
+  width: '100%', padding: '14px', fontSize: '20px', borderRadius: '12px', border: '1px solid #c5c5f0', textAlign: 'center', outline: 'none', boxSizing: 'border-box',  backgroundColor: '#fff', boxShadow: 'inset 0 4px 8px rgba(0,0,0,0.15), 0 2px 4px rgba(255,255,255,0.9), inset 0 -2px 4px rgba(255,255,255,0.8)', fontWeight: 'bold', color: '#222',transition: 'box-shadow 0.2s'},
   input: { width: '100%', padding: '14px', fontSize: '17px', borderRadius: '10px', border: `2px solid #e0e0ff`, textAlign: 'right', outline: 'none', boxSizing: 'border-box' },
   addBtn: { marginTop: '14px', width: '100%', padding: '16px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '10px', fontSize: '18px', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 10px rgba(26,26,238,0.3)' },
   editBtn: { padding: '8px 14px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' },
