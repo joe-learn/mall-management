@@ -107,6 +107,13 @@ export default function ShiftForm() {
       if (existing.status === 'open') await loadShiftData(existing.id)
     }
     setLoading(false)
+    // استرجاع التحويل المعلق بعد الرجوع
+const savedPending = sessionStorage.getItem('pendingTransfer')
+const savedWalletIndex = sessionStorage.getItem('transferWalletIndex')
+if (savedPending && savedWalletIndex) {
+  setPendingTransfer(JSON.parse(savedPending))
+  setTransferWallet(Number(savedWalletIndex))
+}
   }
 
   async function startShift() {
@@ -294,22 +301,20 @@ export default function ShiftForm() {
   }
 
   // ١. فتح الاتصال بدون تسجيل
-  function initiateCall() {
+function initiateCall() {
   if (!transferAmount) { alert('اكتب المبلغ أول'); return }
   if (!transferPhone) { alert('اكتب رقم المستلم'); return }
   const sim = sims[transferWallet]
   const network = getNetworkInfo(sim)
   if (!network) { alert('رقم الشريحة مش معروف'); return }
-  
-  setPendingTransfer({ sim, network, to_number: transferPhone, amount: Number(transferAmount) })
-  
+
+  const pending = { sim, network, to_number: transferPhone, amount: Number(transferAmount), walletIndex: transferWallet }
+  setPendingTransfer(pending)
+  sessionStorage.setItem('pendingTransfer', JSON.stringify(pending))
+  sessionStorage.setItem('transferWalletIndex', transferWallet)
+
   const ussd = `${network.code}${transferPhone}*${transferAmount}#`
-  
-  const iframe = document.createElement('iframe')
-  iframe.style.display = 'none'
-  iframe.src = `tel:${encodeURIComponent(ussd)}`
-  document.body.appendChild(iframe)
-  setTimeout(() => document.body.removeChild(iframe), 3000)
+  window.open(`tel:${encodeURIComponent(ussd)}`, '_blank')
 }
 
   // ١. تأكيد التحويل وتسجيله
@@ -325,6 +330,8 @@ export default function ShiftForm() {
     }).select().single()
     setTransfers([saved, ...transfers])
     setPendingTransfer(null)
+    sessionStorage.removeItem('pendingTransfer')
+    sessionStorage.removeItem('transferWalletIndex')
     setTransferPhone('')
     setTransferAmount('')
   }
@@ -441,9 +448,13 @@ export default function ShiftForm() {
                 <button style={{ ...styles.confirmYesBtn }} onClick={confirmTransfer}>
                   ✅ أيوه اتعمل
                 </button>
-                <button style={{ ...styles.confirmNoBtn }} onClick={() => setPendingTransfer(null)}>
-                  ❌ اتكنسل
-                </button>
+                <button style={{ ...styles.confirmNoBtn }} onClick={() => {
+  setPendingTransfer(null)
+  sessionStorage.removeItem('pendingTransfer')
+  sessionStorage.removeItem('transferWalletIndex')
+}}>
+  ❌ اتكنسل
+</button>
               </div>
             </div>
           )}
@@ -891,7 +902,7 @@ const styles = {
   transferBtn: { padding: '20px', backgroundColor: '#1212cc', color: C.white, border: 'none', borderRadius: '14px', fontSize: '22px', cursor: 'pointer', fontWeight: 'bold', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 6px 15px rgba(0,176,255,0.4)' },
   // ١. تأكيد التحويل
   confirmBox: { backgroundColor: '#fff8e1', borderRadius: '14px', padding: '20px', border: '2px solid #ffc107' },
-  confirmYesBtn: { flex: 1, padding: '14px', backgroundColor: '#2e7d32', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
+  confirmYesBtn: { flex: 1, padding: '14px', backgroundColor: '#60d566', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
   confirmNoBtn: { flex: 1, padding: '14px', backgroundColor: '#c62828', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
   transferHint: { textAlign: 'center', color: '#888', fontSize: '14px', marginTop: '-6px' },
   transferHistoryTitle: { fontSize: '17px', fontWeight: 'bold', color: C.blue, marginBottom: '12px' },
