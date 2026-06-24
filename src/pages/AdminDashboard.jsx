@@ -481,6 +481,27 @@ export default function AdminDashboard() {
 
   return (
     <div style={styles.container}>
+      <style>{`
+        button:active { transform: scale(0.96) !important; }
+        
+        @keyframes shimmer {
+          0% { background-position: -200% center; }
+          100% { background-position: 200% center; }
+        }
+        
+        .shimmer-btn {
+          background: linear-gradient(90deg, #1a237e 0%, #3949ab 40%, #1a237e 60%, #1a237e 100%);
+          background-size: 200% auto;
+          animation: shimmer 2s linear infinite;
+        }
+        
+        .shimmer-btn-red {
+          background: linear-gradient(90deg, #c62828 0%, #ef5350 40%, #c62828 60%, #c62828 100%);
+          background-size: 200% auto;
+          animation: shimmer 2s linear infinite;
+        }
+      `}
+      </style>
       <div style={styles.header}>
         <button onClick={signOut} style={styles.logoutBtn}>خروج</button>
         <p style={styles.headerTitle}>لوحة الأدمن</p>
@@ -513,23 +534,46 @@ export default function AdminDashboard() {
               <div>
                 <h3 style={{ ...styles.sectionTitle, marginTop: '20px' }}>الورديات</h3>
                 {shifts.map(s => (
-                  <div key={s.id} onClick={() => loadShiftDetails(s)}
-                    style={{ ...styles.shiftCard, ...(selectedShift === s.id ? styles.activeShift : {}) }}>
-                    <div style={styles.shiftRow}>
-                      <span style={styles.shiftName}>{s.users?.name}</span>
-                      <span style={{ ...styles.shiftStatus, color: s.status === 'open' ? C.green : C.red }}>
-                        {s.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
-                      </span>
-                    </div>
-                    <div style={styles.shiftRow}>
-                      <p style={styles.shiftDate}>{s.date}</p>
-                      <p style={styles.shiftDate}>
-                        {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-                        {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-                      </p>
-                    </div>
-                  </div>
-                ))}
+  <div key={s.id} style={{ ...styles.shiftCard, ...(selectedShift === s.id ? styles.activeShift : {}) }}>
+    
+    {/* معلومات الوردية — قابلة للضغط للتفاصيل */}
+    <div onClick={() => loadShiftDetails(s)}>
+      <div style={styles.shiftRow}>
+        <span style={styles.shiftName}>{s.users?.name}</span>
+        <span style={{ ...styles.shiftStatus, color: s.status === 'open' ? C.green : C.red }}>
+          {s.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
+        </span>
+      </div>
+      <div style={styles.shiftRow}>
+        <p style={styles.shiftDate}>{s.date}</p>
+        <p style={styles.shiftDate}>
+          {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
+          {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
+        </p>
+      </div>
+      {/* رقم الوردية */}
+      <p style={{ fontSize: '12px', color: '#aaa', marginTop: '4px' }}>
+        وردية رقم {s.shift_number || 1}
+      </p>
+    </div>
+
+    {/* زرار إغلاق للأدمن — بس لو مفتوحة */}
+    {s.status === 'open' && (
+      <button
+        style={{ marginTop: '10px', width: '100%', padding: '8px', backgroundColor: C.red, color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
+        onClick={async (e) => {
+          e.stopPropagation()
+          if (!window.confirm(`هل تريد إغلاق وردية ${s.users?.name}؟`)) return
+          await supabase.from('shifts')
+            .update({ status: 'closed', end_time: new Date().toISOString() })
+            .eq('id', s.id)
+          fetchShifts(selectedBranch)
+        }}>
+        🔒 إغلاق الوردية
+      </button>
+    )}
+  </div>
+))}
               </div>
             )}
           </div>
@@ -559,8 +603,8 @@ export default function AdminDashboard() {
                 <option value="">اختار الفرع</option>
                 {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
-              <button style={styles.addBtn} onClick={addEmployee} disabled={addingEmployee}>
-                {addingEmployee ? 'جاري الإضافة...' : 'إضافة موظف'}
+                  <button style={styles.addBtn} className="shimmer-btn" onClick={addEmployee} disabled={addingEmployee}>
+                  {addingEmployee ? 'جاري الإضافة...' : 'إضافة موظف'}
               </button>
             </div>
 
@@ -582,8 +626,8 @@ export default function AdminDashboard() {
                       {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                     </select>
                     <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
-                      <button style={styles.saveEditBtn} onClick={saveEditEmployee}>حفظ</button>
-                      <button style={styles.cancelBtn} onClick={() => setEditingEmployee(null)}>إلغاء</button>
+                      <button style={styles.saveEditBtn} className="shimmer-btn" onClick={saveEditEmployee}>حفظ</button>
+                      <button style={styles.cancelBtn} className="shimmer-btn" onClick={() => setEditingEmployee(null)}>إلغاء</button>
                     </div>
                   </div>
                 ) : (
@@ -595,8 +639,8 @@ export default function AdminDashboard() {
                       </p>
                     </div>
                     <div style={{ display: 'flex', gap: '8px' }}>
-                      <button style={styles.editBtn} onClick={() => setEditingEmployee({ ...e })}>تعديل</button>
-                      <button style={styles.deleteBtn} onClick={() => deleteEmployee(e.id)}>حذف</button>
+                      <button style={styles.editBtn} className="shimmer-btn" onClick={() => setEditingEmployee({ ...e })}>تعديل</button>
+                      <button style={styles.deleteBtn} className="shimmer-btn-red" onClick={() => deleteEmployee(e.id)}>حذف</button>
                     </div>
                   </div>
                 )}
@@ -612,44 +656,108 @@ export default function AdminDashboard() {
 const styles = {
   container: { maxWidth: '500px', margin: '0 auto', direction: 'rtl', paddingBottom: '40px', backgroundColor: '#f0f2ff', minHeight: '100vh' },
   center: { textAlign: 'center', marginTop: '50px', fontSize: '20px' },
-  header: { backgroundColor: C.blue, color: C.white, padding: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  headerTitle: { fontWeight: 'bold', fontSize: '18px', color: C.white },
-  logoutBtn: { backgroundColor: 'transparent', border: '1px solid #fff', color: '#fff', padding: '6px 14px', borderRadius: '20px', cursor: 'pointer', fontSize: '13px' },
-  tabs: { display: 'flex', backgroundColor: C.white, borderBottom: `3px solid ${C.blue}` },
-  tab: { flex: 1, padding: '14px', border: 'none', backgroundColor: 'transparent', cursor: 'pointer', fontSize: '14px', color: '#666', fontWeight: 'bold' },
+  header: { backgroundColor: C.blue, color: C.white, padding: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 4px 15px rgba(26,35,126,0.4)' },
+  headerTitle: { fontWeight: 'bold', fontSize: '20px', color: C.white },
+  logoutBtn: { backgroundColor: 'transparent', border: '1px solid #fff', color: '#fff', padding: '8px 16px', borderRadius: '20px', cursor: 'pointer', fontSize: '14px' },
+  tabs: { display: 'flex', backgroundColor: C.white, borderBottom: `3px solid ${C.blue}`, boxShadow: '0 2px 8px rgba(0,0,0,0.08)' },
+  tab: { flex: 1, padding: '16px', border: 'none', backgroundColor: 'transparent', cursor: 'pointer', fontSize: '15px', color: '#666', fontWeight: 'bold', transition: 'all 0.2s' },
   activeTab: { color: C.white, backgroundColor: C.blue },
   content: { padding: '16px' },
-  sectionTitle: { fontSize: '16px', fontWeight: 'bold', marginBottom: '12px', color: C.blue },
-  branchGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' },
-  branchBtn: { padding: '24px', fontSize: '15px', borderRadius: '12px', border: `2px solid #ddd`, backgroundColor: C.white, cursor: 'pointer', fontWeight: 'bold' },
-  activeBranch: { borderColor: C.blue, backgroundColor: '#e8eaf6', color: C.blue },
-  shiftCard: { backgroundColor: C.white, borderRadius: '10px', padding: '14px', marginBottom: '10px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', cursor: 'pointer' },
-  activeShift: { borderRight: `4px solid ${C.blue}` },
+  sectionTitle: { fontSize: '18px', fontWeight: 'bold', marginBottom: '14px', color: C.blue },
+  branchGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' },
+  branchBtn: {
+    padding: '28px', fontSize: '16px', borderRadius: '14px',
+    border: `2px solid #ddd`, backgroundColor: C.white,
+    cursor: 'pointer', fontWeight: 'bold',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
+    transition: 'all 0.2s',
+  },
+  activeBranch: {
+    borderColor: C.blue, backgroundColor: '#e8eaf6', color: C.blue,
+    boxShadow: '0 6px 20px rgba(26,35,126,0.25)',
+    transform: 'translateY(-2px)',
+  },
+  shiftCard: {
+    backgroundColor: C.white, borderRadius: '14px', padding: '16px',
+    marginBottom: '12px', cursor: 'pointer',
+    boxShadow: '0 4px 15px rgba(26,35,126,0.1)',
+    transition: 'all 0.2s',
+    border: '1px solid #e8eaf6',
+  },
+  activeShift: { borderRight: `4px solid ${C.blue}`, boxShadow: '0 6px 20px rgba(26,35,126,0.2)' },
   shiftRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  shiftName: { fontWeight: 'bold', fontSize: '15px' },
-  shiftStatus: { fontSize: '13px', fontWeight: 'bold' },
-  shiftDate: { color: '#888', fontSize: '13px', marginTop: '4px' },
-  profitCard: { borderRadius: '12px', padding: '24px', textAlign: 'center', marginTop: '16px' },
-  profitLabel: { fontSize: '14px', color: '#666', marginBottom: '8px' },
-  profitAmount: { fontSize: '32px', fontWeight: 'bold' },
-  card: { backgroundColor: C.white, borderRadius: '10px', padding: '16px', marginBottom: '12px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', gap: '10px' },
-  input: { width: '100%', padding: '12px', fontSize: '15px', borderRadius: '8px', border: '1px solid #ddd', textAlign: 'right', boxSizing: 'border-box' },
-  addBtn: { padding: '14px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '8px', fontSize: '16px', cursor: 'pointer', fontWeight: 'bold' },
-  employeeCard: { backgroundColor: C.white, borderRadius: '10px', padding: '14px', marginBottom: '10px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)' },
-  employeeName: { fontWeight: 'bold', fontSize: '15px' },
-  employeeInfo: { color: '#888', fontSize: '13px', marginTop: '4px' },
-  editBtn: { padding: '6px 12px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' },
-  deleteBtn: { padding: '6px 12px', backgroundColor: C.red, color: C.white, border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '13px' },
-  saveEditBtn: { flex: 1, padding: '10px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' },
-  cancelBtn: { flex: 1, padding: '10px', backgroundColor: '#888', color: C.white, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' },
-  detailCard: { backgroundColor: C.white, borderRadius: '10px', padding: '14px', marginBottom: '10px', boxShadow: '0 1px 4px rgba(0,0,0,0.08)' },
-  detailCardTitle: { fontWeight: 'bold', fontSize: '15px', color: C.blue, marginBottom: '10px' },
-  detailGrid: { display: 'flex', gap: '8px', flexWrap: 'wrap' },
-  detailItem: { flex: 1, minWidth: '60px', textAlign: 'center', backgroundColor: '#f5f5ff', borderRadius: '8px', padding: '8px' },
-  detailLabel: { fontSize: '11px', color: '#888', marginBottom: '4px' },
-  detailValue: { fontSize: '16px', fontWeight: 'bold', color: '#333' },
-  profitRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #f0f0f0' },
-  profitRowLabel: { fontSize: '13px', color: '#666' },
-  profitRowValue: { fontSize: '14px', fontWeight: 'bold', color: '#333' },
-  emptyText: { textAlign: 'center', color: '#aaa', fontSize: '14px', padding: '20px' },
-}
+  shiftName: { fontWeight: 'bold', fontSize: '17px', color: '#222' },
+  shiftStatus: { fontSize: '14px', fontWeight: 'bold' },
+  shiftDate: { color: '#888', fontSize: '14px', marginTop: '4px' },
+  profitCard: { borderRadius: '16px', padding: '28px', textAlign: 'center', marginTop: '16px', boxShadow: '0 6px 20px rgba(0,0,0,0.1)' },
+  profitLabel: { fontSize: '15px', color: '#666', marginBottom: '8px' },
+  profitAmount: { fontSize: '38px', fontWeight: 'bold' },
+  card: {
+    backgroundColor: C.white, borderRadius: '14px', padding: '18px',
+    marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '12px',
+    boxShadow: '0 4px 15px rgba(26,35,126,0.1)',
+    border: '1px solid #e8eaf6',
+  },
+  input: {
+    width: '100%', padding: '14px', fontSize: '16px',
+    borderRadius: '10px', border: '1px solid #ddd',
+    textAlign: 'right', boxSizing: 'border-box',
+    boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.08)',
+    outline: 'none',
+  },
+  addBtn: {
+    padding: '16px', backgroundColor: C.blue, color: C.white,
+    border: 'none', borderRadius: '10px', fontSize: '17px',
+    cursor: 'pointer', fontWeight: 'bold',
+    boxShadow: '0 6px 15px rgba(26,35,126,0.35)',
+    transition: 'all 0.2s',
+  },
+  employeeCard: {
+    backgroundColor: C.white, borderRadius: '14px', padding: '16px',
+    marginBottom: '12px',
+    boxShadow: '0 4px 12px rgba(26,35,126,0.08)',
+    border: '1px solid #e8eaf6',
+  },
+  employeeName: { fontWeight: 'bold', fontSize: '17px', color: '#222' },
+  employeeInfo: { color: '#888', fontSize: '14px', marginTop: '4px' },
+  editBtn: {
+    padding: '8px 16px', backgroundColor: C.blue, color: C.white,
+    border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px',
+    boxShadow: '0 4px 10px rgba(26,35,126,0.3)',
+    transition: 'all 0.2s',
+  },
+  deleteBtn: {
+    padding: '8px 16px', backgroundColor: C.red, color: C.white,
+    border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px',
+    boxShadow: '0 4px 10px rgba(198,40,40,0.3)',
+    transition: 'all 0.2s',
+  },
+  saveEditBtn: {
+    flex: 1, padding: '12px', backgroundColor: C.blue, color: C.white,
+    border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '15px',
+    boxShadow: '0 4px 10px rgba(26,35,126,0.3)',
+  },
+  cancelBtn: {
+    flex: 1, padding: '12px', backgroundColor: '#888', color: C.white,
+    border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '15px',
+  },
+  detailCard: {
+    backgroundColor: C.white, borderRadius: '14px', padding: '16px',
+    marginBottom: '12px',
+    boxShadow: '0 4px 15px rgba(26,35,126,0.1)',
+    border: '1px solid #e8eaf6',
+  },
+  detailCardTitle: { fontWeight: 'bold', fontSize: '17px', color: C.blue, marginBottom: '12px' },
+  detailGrid: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
+  detailItem: {
+    flex: 1, minWidth: '60px', textAlign: 'center',
+    backgroundColor: '#f5f5ff', borderRadius: '10px', padding: '10px',
+    boxShadow: '0 2px 8px rgba(26,35,126,0.08)',
+  },
+  detailLabel: { fontSize: '12px', color: '#888', marginBottom: '6px' },
+  detailValue: { fontSize: '20px', fontWeight: 'bold', color: '#222' },
+  profitRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #f0f0f0' },
+  profitRowLabel: { fontSize: '14px', color: '#666' },
+  profitRowValue: { fontSize: '16px', fontWeight: 'bold', color: '#222' },
+  emptyText: { textAlign: 'center', color: '#aaa', fontSize: '15px', padding: '24px' },
+} 
