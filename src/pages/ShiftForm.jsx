@@ -62,36 +62,54 @@ export default function ShiftForm() {
     return () => clearInterval(timer)
   }, [])
 
-  useEffect(() => {
-    if (!shift?.id || shift?.status !== 'open') return
-    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current)
-    autoSaveTimer.current = setTimeout(async () => {
-      const results = await Promise.all([
-        ...fawry.map(machine =>
-          supabase.from('fawry').upsert({ ...machine, shift_id: shift.id }, { onConflict: 'shift_id,machine_name' })
-        ),
-        supabase.from('drawer').upsert(
-          { shift_id: shift.id, opening: Number(drawerOpening) || 0, closing: Number(drawerClosing) || 0 },
-          { onConflict: 'shift_id' }
-        ),
-        ...wallets.map(wallet =>
-          supabase.from('wallets').upsert({ ...wallet, shift_id: shift.id }, { onConflict: 'shift_id,wallet_name' })
-        ),
-        supabase.from('instagram').upsert({ ...instagram, shift_id: shift.id }, { onConflict: 'shift_id' }),
-        ...sims.map((sim, i) =>
-          supabase.from('sim_numbers').upsert(
-            { shift_id: shift.id, slot_number: i + 1, sim_number: sim },
-            { onConflict: 'shift_id,slot_number' }
-          )
-        ),
+useEffect(() => {
+  if (!shift?.id || shift?.status !== 'open' || !shift?.start_time) return
+
+  const checkShiftExpiry = setInterval(async () => {
+    const start = new Date(shift.start_time)
+    const now = new Date()
+    const diffMinutes = (now - start) / 1000 / 60
+
+    // بعد ٨ ساعات (٤٨٠ دقيقة) يبدأ يحذر
+    if (diffMinutes >= 480 && diffMinutes < 490) {
+      // تحذير كل دقيقة
+      const remaining = Math.floor(490 - diffMinutes)
+      alert(`⚠️ الوردية هتقفل تلقائي خلال ${remaining} دقيقة — راجع حساباتك وافضل جاهز`)
+    }
+
+    // بعد ٨ ساعات و١٠ دقائق (٤٩٠ دقيقة) تقفل تلقائي
+    if (diffMinutes >= 490) {
+      clearInterval(checkShiftExpiry)
+      await saveNow()
+      await supabase.from('shifts')
+        .update({ status: 'closed', end_time: new Date().toISOString() })
+        .eq('id', shift.id)
+      setShift(null)
+      setFawry([
+        { machine_name: 'فوري رئيسي', opening: '', additions: '', collections: '', closing: '' },
+        { machine_name: 'فوري هواء', opening: '', additions: '', collections: '', closing: '' },
+        { machine_name: 'كاش اوت', opening: '', additions: '', collections: '', closing: '' },
+        { machine_name: 'ممكن 1', opening: '', additions: '', collections: '', closing: '' },
+        { machine_name: 'ممكن 2', opening: '', additions: '', collections: '', closing: '' },
       ])
-      const hasError = results.some(r => r.error)
-      if (!hasError) {
-        setLastSaved(new Date())
-        setTimeout(() => setLastSaved(null), 2000)
-      }
-    }, 5000)
-  }, [shift?.id, fawry, drawerOpening, drawerClosing, wallets, instagram, sims])
+      setDrawerOpening(''); setDrawerClosing('')
+      setMovements([])
+      setWallets([
+        { wallet_name: 'محفظة 1', opening: '', closing: '' },
+        { wallet_name: 'محفظة 2', opening: '', closing: '' },
+        { wallet_name: 'محفظة 3', opening: '', closing: '' },
+        { wallet_name: 'محفظة 4', opening: '', closing: '' },
+        { wallet_name: 'محفظة 5', opening: '', closing: '' },
+      ])
+      setInstagram({ opening: '', closing: '' })
+      setInstapayTransactions([])
+      setSims(['', '', '', '', ''])
+      alert('⏰ تم إغلاق الوردية تلقائياً بعد ٨ ساعات و١٠ دقائق')
+    }
+  }, 60000) // بيشوف كل دقيقة
+
+  return () => clearInterval(checkShiftExpiry)
+}, [shift?.id, shift?.status, shift?.start_time])
 
 async function openOrGetShift() {
   setLoading(true)
