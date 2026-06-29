@@ -1,10 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
+import { registerPlugin } from '@capacitor/core'
 import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
+
+const Phone = registerPlugin('Phone')
 import vodafoneLogo from '../assets/vodafonecash.png'
 import etisalatLogo from '../assets/etisalatcash.png'
 import orangeLogo from '../assets/orangcash.png'
 import weLogo from '../assets/wecash.png'
+
 
 export default function ShiftForm() {
   const { profile, signOut } = useAuth()
@@ -49,6 +53,52 @@ export default function ShiftForm() {
   const [editingInstapay, setEditingInstapay] = useState(null)
   const [sims, setSims] = useState(['', '', '', '', ''])
   const [lastSaved, setLastSaved] = useState(null)
+  const [isDefaultDialer, setIsDefaultDialer] = useState(null)
+
+  useEffect(() => {
+    if (!window.Capacitor?.isNativePlatform()) return
+
+    Phone.isDefaultDialer?.().then(r => setIsDefaultDialer(r.isDefault)).catch(() => {})
+
+    Phone.requestSmsPermissions?.().catch(() => {})
+
+    const listener = Phone.addListener?.('smsReceived', async (sms) => {
+      if (!shift?.id || sms.shiftId !== shift.id) return
+      await supabase.from('sms_transactions').insert({
+        shift_id: shift.id,
+        employee_id: profile.id,
+        wallet_index: sms.walletSlot,
+        amount: sms.amount,
+        type: sms.type,
+        sender: sms.sender,
+        body: sms.body,
+      })
+      alert(`📩 رسالة ${sms.type === 'received' ? 'استلام' : 'إرسال'}: ${sms.amount} جنيه`)
+    })
+
+    Phone.drainPendingSms?.().then(async ({ events }) => {
+      const pending = JSON.parse(events || '[]')
+      for (const sms of pending) {
+        if (!shift?.id || sms.shiftId !== shift.id) continue
+        await supabase.from('sms_transactions').insert({
+          shift_id: shift.id,
+          employee_id: profile.id,
+          wallet_index: sms.walletSlot,
+          amount: sms.amount,
+          type: sms.type,
+          sender: sms.sender,
+          body: sms.body,
+        })
+      }
+    }).catch(() => {})
+
+    return () => { listener?.then?.(h => h.remove()) }
+  }, [shift?.id, profile?.id])
+
+  useEffect(() => {
+    if (!window.Capacitor?.isNativePlatform() || !shift?.id) return
+    Phone.setShiftContext?.({ shiftId: shift.id, sims }).catch(() => {})
+  }, [shift?.id, sims])
 
   useEffect(() => {
     if (!shift?.id || shift?.status !== 'open') return
@@ -347,21 +397,44 @@ async function startShift() {
     loadTransfers(walletIndex)
   }
 
-  // ١. فتح الاتصال بدون تسجيل
-function initiateCall() {
-  if (!transferAmount) { alert('اكتب المبلغ أول'); return }
-  if (!transferPhone) { alert('اكتب رقم المستلم'); return }
-  const sim = sims[transferWallet]
-  const network = getNetworkInfo(sim)
-  if (!network) { alert('رقم الشريحة مش معروف'); return }
+  async function initiateCall() {
+    if (!transferAmount) { alert('اكتب المبلغ أول'); return }
+    if (!transferPhone) { alert('اكتب رقم المستلم'); return }
+    const sim = sims[transferWallet]
+    const network = getNetworkInfo(sim)
+    if (!network) { alert('رقم الشريحة مش معروف'); return }
 
-  const pending = { sim, network, to_number: transferPhone, amount: Number(transferAmount), walletIndex: transferWallet }
-  setPendingTransfer(pending)
-  localStorage.setItem('pendingTransfer', JSON.stringify(pending))
-localStorage.setItem('transferWalletIndex', transferWallet)
-  const ussd = `${network.code}${transferPhone}*${transferAmount}#`
-  window.open(`tel:${encodeURIComponent(ussd)}`, '_blank')
-}
+    setPendingTransfer({ sim, network, to_number: transferPhone, amount: Number(transferAmount) })
+    localStorage.setItem('pendingTransfer', JSON.stringify({
+      sim, network, to_number: transferPhone, amount: Number(transferAmount)
+    }))
+    localStorage.setItem('transferWalletIndex', transferWallet)
+
+    const ussdCode = `${network.code}${transferPhone}*${transferAmount}#`
+
+    if (window.Capacitor?.isNativePlatform()) {
+      try {
+        const { isDefault } = await Phone.isDefaultDialer()
+        if (!isDefault) {
+          alert('فعّل التطبيق كتطبيق اتصال افتراضي أولاً')
+          await Phone.requestDefaultDialer()
+          const check = await Phone.isDefaultDialer()
+          setIsDefaultDialer(check.isDefault)
+          if (!check.isDefault) return
+        }
+        const result = await Phone.sendUssd({ code: ussdCode, simSlot: transferWallet })
+        if (result.fallback) {
+          alert('تم فتح الاتصال — فعّل خدمة إمكانية الوصول لتقليل الخروج من التطبيق')
+        }
+      } catch (err) {
+        alert('فشل تنفيذ التحويل: ' + (err.message || err))
+        setPendingTransfer(null)
+      }
+      return
+    }
+
+    window.open(`tel:${encodeURIComponent(ussdCode)}`, '_blank')
+  }
 
   // ١. تأكيد التحويل وتسجيله
   async function confirmTransfer() {
@@ -578,6 +651,30 @@ localStorage.removeItem('transferWalletIndex')
       </div>
 
       {lastSaved && <div style={styles.savedBanner}>✅ تم الحفظ تلقائياً</div>}
+      {window.Capacitor?.isNativePlatform() && isDefaultDialer === false && (
+        <div style={{ backgroundColor: '#fff3e0', padding: '12px 16px', textAlign: 'center', borderBottom: '2px solid #ff9800' }}>
+          <p style={{ fontSize: '13px', color: '#e65100', marginBottom: '8px' }}>
+            عشان التحويل يشتغل جوه التطبيق — فعّل التطبيق كتطبيق اتصال افتراضي
+          </p>
+          <button
+            style={{ backgroundColor: '#ff9800', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '14px', cursor: 'pointer', marginLeft: '8px' }}
+            onClick={async () => {
+              try {
+                const result = await Phone.requestDefaultDialer()
+                setIsDefaultDialer(result.isDefault)
+              } catch {
+                alert('تعذّر فتح إعدادات تطبيق الاتصال — جرّب من إعدادات Android')
+              }
+            }}>
+            تفعيل التحويل التلقائي
+          </button>
+          <button
+            style={{ backgroundColor: '#607d8b', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '14px', cursor: 'pointer' }}
+            onClick={() => Phone.openAccessibilitySettings?.()}>
+            تفعيل خدمة USSD
+          </button>
+        </div>
+      )}
 
       <div style={styles.tabs}>
         {sections.map(s => (
