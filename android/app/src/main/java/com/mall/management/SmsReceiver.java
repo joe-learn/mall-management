@@ -9,9 +9,20 @@ import android.os.Bundle;
 import android.telephony.SmsMessage;
 import android.util.Log;
 import org.json.JSONArray;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
+/**
+ * SmsReceiver — Receives SMS and forwards raw data to JavaScript.
+ *
+ * RESPONSIBILITY: Extract raw SMS content only.
+ * All classification, matching, and balance updates happen in JavaScript (smsProcessor.js).
+ *
+ * This receiver:
+ *   1. Extracts sender, body, subscription ID
+ *   2. Filters for wallet-related SMS (basic sender check)
+ *   3. Resolves which SIM slot received the SMS
+ *   4. Broadcasts raw data to the Capacitor PhonePlugin
+ *   5. Queues the event for later drain if the app is backgrounded
+ */
 public class SmsReceiver extends BroadcastReceiver {
 
     private static final String TAG = "MallSmsReceiver";
@@ -48,104 +59,81 @@ public class SmsReceiver extends BroadcastReceiver {
         String body = bodyBuilder.toString().trim();
         if (body.isEmpty() || sender == null) return;
 
+        // Basic filter: only forward SMS that might be wallet-related
         if (!isWalletSms(sender, body)) return;
 
-        ParsedSms parsed = parseWalletSms(body);
-        if (parsed == null) return;
-
-        int walletSlot = resolveWalletSlot(context, parsed.phoneHint, subscriptionId);
+        int walletSlot = resolveWalletSlot(context, subscriptionId);
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String shiftId = prefs.getString("active_shift_id", "");
+        String simNumber = prefs.getString("sim_slot_" + walletSlot, "");
 
-        Log.d(TAG, "Wallet SMS from " + sender + " slot=" + walletSlot + " amount=" + parsed.amount);
+        Log.d(TAG, "Wallet SMS from " + sender + " slot=" + walletSlot + " sim=" + simNumber);
 
+        // Broadcast raw data to PhonePlugin — no parsing here
         Intent local = new Intent(ACTION_SMS_RECEIVED);
         local.setPackage(context.getPackageName());
         local.putExtra("sender", sender);
         local.putExtra("body", body);
-        local.putExtra("amount", parsed.amount);
-        local.putExtra("type", parsed.type);
         local.putExtra("walletSlot", walletSlot);
         local.putExtra("shiftId", shiftId);
-        local.putExtra("phoneHint", parsed.phoneHint != null ? parsed.phoneHint : "");
+        local.putExtra("simNumber", simNumber);
         context.sendBroadcast(local);
 
-        queuePendingEvent(context, sender, body, parsed, walletSlot, shiftId);
+        // Queue for drain in case app is backgrounded
+        queuePendingEvent(context, sender, body, walletSlot, shiftId, simNumber);
     }
 
+    /**
+     * Basic filter to check if SMS is from a known wallet provider.
+     * Full classification happens in JavaScript.
+     */
     private boolean isWalletSms(String sender, String body) {
-        String s = sender.toLowerCase();
+        String s = normalizeDigits(sender).toLowerCase();
         String b = body.toLowerCase();
-        boolean vodafone = s.contains("vodafone") || s.contains("vf") || s.contains("فودافون");
-        boolean etisalat = s.contains("etisalat") || s.contains("e&") || s.contains("اتصالات");
+        boolean vodafone = s.contains("vodafone") || s.contains("vf") || s.contains("فودافون")
+            || s.startsWith("0100") || s.contains("vodafone cash");
+        boolean etisalat = s.contains("etisalat") || s.contains("e&") || s.contains("اتصالات")
+            || s.contains("eand") || s.contains("e-money");
         boolean orange = s.contains("orange") || s.contains("أورنج") || s.contains("اورنج");
         boolean we = s.contains("we") || s.contains("telecom") || s.contains("المصرية");
         boolean bodyHint = b.contains("cash") || b.contains("كاش")
             || b.contains("تحويل") || b.contains("transfer")
-            || b.contains("egp") || b.contains("جنيه");
+            || b.contains("egp") || b.contains("جنيه")
+            || b.contains("محفظ") || b.contains("wallet")
+            || b.contains("رصيد") || b.contains("balance");
         return (vodafone || etisalat || orange || we) && bodyHint;
     }
 
-    private ParsedSms parseWalletSms(String body) {
-        Pattern amountPattern = Pattern.compile(
-            "(?:EGP|egp|ج\\.?م|جنيه|LE|le)\\s*([0-9\u0660-\u0669]+(?:[.,][0-9\u0660-\u0669]+)?)|" +
-            "([0-9\u0660-\u0669]+(?:[.,][0-9\u0660-\u0669]+)?)\\s*(?:EGP|egp|ج\\.?م|جنيه|LE|le)"
-        );
-        Matcher amountMatcher = amountPattern.matcher(body);
-        if (!amountMatcher.find()) return null;
-
-        String rawAmount = amountMatcher.group(1) != null ? amountMatcher.group(1) : amountMatcher.group(2);
-        double amount = parseLocalizedNumber(rawAmount);
-        if (amount <= 0) return null;
-
-        String lower = body.toLowerCase();
-        String type = "unknown";
-        if (lower.contains("received") || lower.contains("استلام") || lower.contains("اضافة")
-            || lower.contains("added") || lower.contains("ايداع") || lower.contains("إيداع")
-            || lower.contains("الى محفظتك") || lower.contains("إلى محفظتك")) {
-            type = "received";
-        } else if (lower.contains("sent") || lower.contains("ارسال") || lower.contains("إرسال")
-            || lower.contains("transfer") || lower.contains("تحويل") || lower.contains("خصم")) {
-            type = "sent";
-        }
-
-        Pattern phonePattern = Pattern.compile("(01[0-9\u0660-\u0669]{9})");
-        Matcher phoneMatcher = phonePattern.matcher(normalizeDigits(body));
-        String phoneHint = phoneMatcher.find() ? phoneMatcher.group(1) : null;
-
-        ParsedSms parsed = new ParsedSms();
-        parsed.amount = amount;
-        parsed.type = type;
-        parsed.phoneHint = phoneHint;
-        return parsed;
-    }
-
-    private int resolveWalletSlot(Context context, String phoneHint, int subscriptionId) {
+    /**
+     * Resolve which wallet slot (0-4) received the SMS using subscription ID.
+     */
+    private int resolveWalletSlot(Context context, int subscriptionId) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        if (phoneHint != null) {
-            for (int i = 0; i < 5; i++) {
-                String sim = prefs.getString("sim_slot_" + i, "");
-                if (!sim.isEmpty() && normalizeDigits(sim).equals(normalizeDigits(phoneHint))) {
-                    return i;
-                }
-            }
+
+        if (subscriptionId >= 0) {
+            int mapped = prefs.getInt("subscription_slot_" + subscriptionId, -1);
+            if (mapped >= 0 && mapped < 5) return mapped;
         }
-        int mapped = prefs.getInt("subscription_slot_" + subscriptionId, -1);
-        return mapped >= 0 ? mapped : 0;
+
+        return subscriptionId >= 0
+            ? Math.max(0, Math.min(subscriptionId, 4))
+            : 0;
     }
 
-    private void queuePendingEvent(Context context, String sender, String body, ParsedSms parsed,
-                                   int walletSlot, String shiftId) {
+    /**
+     * Queue raw SMS event for later drain (when app comes to foreground).
+     */
+    private void queuePendingEvent(Context context, String sender, String body,
+                                   int walletSlot, String shiftId, String simNumber) {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             JSONArray queue = new JSONArray(prefs.getString(PENDING_SMS_KEY, "[]"));
             org.json.JSONObject item = new org.json.JSONObject();
             item.put("sender", sender);
             item.put("body", body);
-            item.put("amount", parsed.amount);
-            item.put("type", parsed.type);
             item.put("walletSlot", walletSlot);
             item.put("shiftId", shiftId);
+            item.put("simNumber", simNumber);
             item.put("timestamp", System.currentTimeMillis());
             queue.put(item);
             prefs.edit().putString(PENDING_SMS_KEY, queue.toString()).apply();
@@ -173,20 +161,5 @@ public class SmsReceiver extends BroadcastReceiver {
             }
         }
         return out.toString();
-    }
-
-    private static double parseLocalizedNumber(String value) {
-        String normalized = normalizeDigits(value).replace(',', '.');
-        try {
-            return Double.parseDouble(normalized);
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-
-    private static class ParsedSms {
-        double amount;
-        String type;
-        String phoneHint;
     }
 }

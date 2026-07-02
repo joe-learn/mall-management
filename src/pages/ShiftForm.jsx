@@ -1,13 +1,14 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { registerPlugin } from '@capacitor/core'
 import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
-
-const Phone = registerPlugin('Phone')
+import { processSms, manualConfirmTransfer } from '../smsProcessor'
 import vodafoneLogo from '../assets/vodafonecash.png'
 import etisalatLogo from '../assets/etisalatcash.png'
 import orangeLogo from '../assets/orangcash.png'
 import weLogo from '../assets/wecash.png'
+
+const Phone = registerPlugin('Phone')
 
 
 export default function ShiftForm() {
@@ -24,6 +25,11 @@ export default function ShiftForm() {
   const [editingSim, setEditingSim] = useState(null)
   const [editingSimValue, setEditingSimValue] = useState('')
   const [pendingTransfer, setPendingTransfer] = useState(null) // ١. التحويل المعلق
+  const [notifications, setNotifications] = useState([]) // Persistent SMS notifications
+  const [expandedSmsId, setExpandedSmsId] = useState(null) // ID of transfer whose SMS is expanded
+  const [isCalling, setIsCalling] = useState(false) // Prevent double clicks on call button
+  const [cashCommission, setCashCommission] = useState(false) // Toggle: commission received in cash
+  const [commissionRate, setCommissionRate] = useState('5') // Default commission amount per transfer
 
   const [fawry, setFawry] = useState([
     { machine_name: 'فوري رئيسي', opening: '', additions: '', collections: '', closing: '' },
@@ -55,50 +61,119 @@ export default function ShiftForm() {
   const [lastSaved, setLastSaved] = useState(null)
   const [isDefaultDialer, setIsDefaultDialer] = useState(null)
 
+  // --- SMS notification helper ---
+  function pushNotification(message, type = 'info', tag = null) {
+    const id = tag || (Date.now() + Math.random())
+    setNotifications(prev => {
+      // If tag provided, replace existing notification with same tag
+      if (tag) {
+        return [...prev.filter(n => n.id !== tag), { id, message, type }]
+      }
+      return [...prev, { id, message, type }]
+    })
+  }
+  function dismissNotification(tag) {
+    setNotifications(prev => prev.filter(n => n.id !== tag))
+  }
+
+  // --- Handle incoming SMS through the processor ---
+  const handleSmsReceived = useCallback(async (sms) => {
+    if (!shift?.id || !profile?.id) return
+    if (sms.shiftId && sms.shiftId !== shift.id) return
+
+    const result = await processSms(
+      { sender: sms.sender, body: sms.body, walletSlot: sms.walletSlot, simNumber: sms.simNumber },
+      {
+        shiftId: shift.id,
+        employeeId: profile.id,
+        sims,
+        wallets,
+        onTransferUpdated: (transferId, newStatus, walletIdx, isIncoming, amount) => {
+          if (transferWallet === walletIdx) {
+            loadTransfers(walletIdx)
+          }
+          if (newStatus === 'completed') {
+            if (isIncoming) {
+              pushNotification(`📥 تم استلام ${amount} جنيه بنجاح`, 'success')
+              dismissNotification('ussd_pending') // clear USSD waiting message
+              // Auto-add cash commission to drawer if enabled
+              if (cashCommission && commissionRate) {
+                const commAmt = Number(commissionRate)
+                if (commAmt > 0) {
+                  supabase.from('drawer_movements').insert({
+                    shift_id: shift.id,
+                    type: 'in',
+                    amount: commAmt,
+                    description: `عمولة كاش على استلام ${amount} ج.م`,
+                  }).select().single().then(({ data }) => {
+                    if (data) {
+                      setMovements(prev => [...prev, data])
+                      pushNotification(`💵 تم تسجيل عمولة ${commAmt} جنيه في الدرج`, 'info')
+                    }
+                  })
+                }
+              }
+            } else {
+              pushNotification('✅ تم تأكيد التحويل تلقائياً', 'success')
+              dismissNotification('ussd_pending') // clear USSD waiting message
+              // Clear pending transfer UI if it matches
+              setPendingTransfer(null)
+              localStorage.removeItem('pendingTransfer')
+              localStorage.removeItem('transferWalletIndex')
+            }
+          } else if (newStatus === 'ambiguous') {
+            pushNotification('⚠️ أكثر من تحويل مطابق — يحتاج مراجعة يدوية', 'warning')
+          }
+        },
+        onBalanceUpdated: (walletIdx, newClosing) => {
+          setWallets(prev => {
+            const updated = [...prev]
+            if (updated[walletIdx]) {
+              updated[walletIdx] = { ...updated[walletIdx], closing: String(newClosing) }
+            }
+            return updated
+          })
+        },
+      }
+    )
+
+    if (result) {
+      if (result.category === 'balance') {
+        pushNotification(`💰 تحديث رصيد: الرصيد = ${result.amount} جنيه`, 'info')
+      }
+      // Transfer confirmations are handled by onTransferUpdated above
+      // Cashback, unknown, and promotional messages are silently saved to DB without notification
+    }
+  }, [shift?.id, profile?.id, sims, wallets, transferWallet, cashCommission, commissionRate])
+
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform()) return
 
-    Phone.isDefaultDialer?.().then(r => setIsDefaultDialer(r.isDefault)).catch(() => {})
+    Phone.getDialerStatus?.()
+      .then(r => setIsDefaultDialer(r.isDefault))
+      .catch(() => Phone.isDefaultDialer?.().then(r => setIsDefaultDialer(r.isDefault)).catch(() => {}))
 
     Phone.requestSmsPermissions?.().catch(() => {})
 
-    const listener = Phone.addListener?.('smsReceived', async (sms) => {
-      if (!shift?.id || sms.shiftId !== shift.id) return
-      await supabase.from('sms_transactions').insert({
-        shift_id: shift.id,
-        employee_id: profile.id,
-        wallet_index: sms.walletSlot,
-        amount: sms.amount,
-        type: sms.type,
-        sender: sms.sender,
-        body: sms.body,
-      })
-      alert(`📩 رسالة ${sms.type === 'received' ? 'استلام' : 'إرسال'}: ${sms.amount} جنيه`)
+    const listenerPromise = Phone.addListener?.('smsReceived', async (sms) => {
+      await handleSmsReceived(sms)
     })
 
-    Phone.drainPendingSms?.().then(async ({ events }) => {
-      const pending = JSON.parse(events || '[]')
-      for (const sms of pending) {
-        if (!shift?.id || sms.shiftId !== shift.id) continue
-        await supabase.from('sms_transactions').insert({
-          shift_id: shift.id,
-          employee_id: profile.id,
-          wallet_index: sms.walletSlot,
-          amount: sms.amount,
-          type: sms.type,
-          sender: sms.sender,
-          body: sms.body,
-        })
-      }
-    }).catch(() => {})
-
-    return () => { listener?.then?.(h => h.remove()) }
-  }, [shift?.id, profile?.id])
+    return () => { listenerPromise?.then?.(h => h.remove()) }
+  }, [handleSmsReceived])
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform() || !shift?.id) return
     Phone.setShiftContext?.({ shiftId: shift.id, sims }).catch(() => {})
-  }, [shift?.id, sims])
+
+    Phone.drainPendingSms?.().then(async ({ events }) => {
+      const pending = JSON.parse(events || '[]')
+      for (const sms of pending) {
+        if (sms.shiftId && sms.shiftId !== shift.id) continue
+        await handleSmsReceived(sms)
+      }
+    }).catch(() => {})
+  }, [shift?.id, sims, handleSmsReceived])
 
   useEffect(() => {
     if (!shift?.id || shift?.status !== 'open') return
@@ -234,10 +309,19 @@ async function startShift() {
       supabase.from('sim_numbers').select('*').eq('shift_id', shiftId).order('slot_number'),
       supabase.from('instapay_transactions').select('*').eq('shift_id', shiftId).order('created_at', { ascending: false }),
     ])
-    if (fawryData.data?.length) setFawry(fawryData.data)
+    if (fawryData.data?.length) {
+      const sanitized = fawryData.data.map(item => ({
+        ...item,
+        opening: item.opening === 0 ? '' : (item.opening ?? ''),
+        additions: item.additions === 0 ? '' : (item.additions ?? ''),
+        collections: item.collections === 0 ? '' : (item.collections ?? ''),
+        closing: item.closing === 0 ? '' : (item.closing ?? ''),
+      }))
+      setFawry(sanitized)
+    }
     if (drawerData.data) {
-      setDrawerOpening(drawerData.data.opening || '')
-      setDrawerClosing(drawerData.data.closing || '')
+      setDrawerOpening(drawerData.data.opening === 0 ? '' : (drawerData.data.opening ?? ''))
+      setDrawerClosing(drawerData.data.closing === 0 ? '' : (drawerData.data.closing ?? ''))
     }
     if (movementsData.data?.length) setMovements(movementsData.data)
     if (walletsData.data?.length) {
@@ -250,11 +334,24 @@ async function startShift() {
       ]
       const merged = defaultWallets.map(def => {
         const found = walletsData.data.find(w => w.wallet_name === def.wallet_name)
-        return found || def
+        if (found) {
+          return {
+            ...found,
+            opening: found.opening === 0 ? '' : (found.opening ?? ''),
+            closing: found.closing === 0 ? '' : (found.closing ?? ''),
+          }
+        }
+        return def
       })
       setWallets(merged)
     }
-    if (instaData.data) setInstagram(instaData.data)
+    if (instaData.data) {
+      setInstagram({
+        ...instaData.data,
+        opening: instaData.data.opening === 0 ? '' : (instaData.data.opening ?? ''),
+        closing: instaData.data.closing === 0 ? '' : (instaData.data.closing ?? ''),
+      })
+    }
     const arr = ['', '', '', '', '']
     const simsToLoad = simsData.data?.length ? simsData.data : []
     simsToLoad.forEach(s => { arr[s.slot_number - 1] = s.sim_number || '' })
@@ -341,15 +438,30 @@ async function startShift() {
     await Promise.all([
       ...fawry.map(machine =>
         supabase.from('fawry').upsert(
-          { machine_name: machine.machine_name, opening: Number(machine.opening) || 0, additions: Number(machine.additions) || 0, collections: Number(machine.collections) || 0, closing: Number(machine.closing) || 0, shift_id: shift.id },
+          { 
+            machine_name: machine.machine_name, 
+            opening: Number(machine.opening) || 0, 
+            additions: Number(machine.additions) || 0, 
+            collections: Number(machine.collections) || 0, 
+            closing: (Number(machine.opening) || 0) + (Number(machine.additions) || 0) - (Number(machine.collections) || 0), 
+            shift_id: shift.id 
+          },
           { onConflict: 'shift_id,machine_name' }
         )
       ),
-      supabase.from('drawer').upsert({ shift_id: shift.id, opening: Number(drawerOpening) || 0, closing: Number(drawerClosing) || 0 }, { onConflict: 'shift_id' }),
+      supabase.from('drawer').upsert({ 
+        shift_id: shift.id, 
+        opening: Number(drawerOpening) || 0, 
+        closing: (Number(drawerOpening) || 0) + movements.reduce((sum, m) => sum + (m.type === 'in' ? Number(m.amount || 0) : -Number(m.amount || 0)), 0)
+      }, { onConflict: 'shift_id' }),
       ...wallets.map(wallet =>
         supabase.from('wallets').upsert({ wallet_name: wallet.wallet_name, opening: Number(wallet.opening) || 0, closing: Number(wallet.closing) || 0, shift_id: shift.id }, { onConflict: 'shift_id,wallet_name' })
       ),
-      supabase.from('instagram').upsert({ opening: Number(instagram.opening) || 0, closing: Number(instagram.closing) || 0, shift_id: shift.id }, { onConflict: 'shift_id' }),
+      supabase.from('instagram').upsert({ 
+        opening: Number(instagram.opening) || 0, 
+        closing: (Number(instagram.opening) || 0) + instapayTransactions.reduce((sum, t) => sum + Number(t.amount || 0), 0), 
+        shift_id: shift.id 
+      }, { onConflict: 'shift_id' }),
       ...sims.map((sim, i) =>
         supabase.from('sim_numbers').upsert({ shift_id: shift.id, slot_number: i + 1, sim_number: sim }, { onConflict: 'shift_id,slot_number' })
       ),
@@ -365,7 +477,7 @@ async function startShift() {
   }
 
   function normalizePhone(phone) {
-    return phone?.replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x0660) || ''
+    return phone?.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660)) || ''
   }
 
   function getNetworkInfo(phone) {
@@ -381,10 +493,26 @@ async function startShift() {
   }
 
   async function loadTransfers(walletIndex) {
-    const { data } = await supabase.from('transfers').select('*')
+    const { data } = await supabase.from('transfers').select('*, sms_transactions(body)')
       .eq('shift_id', shift.id).eq('wallet_index', walletIndex)
       .order('created_at', { ascending: false })
     setTransfers(data || [])
+  }
+
+  function generateUssdCode(networkName, phone, amount, secretPin = 'الرقم_السري') {
+    const cleanPhone = normalizePhone(phone).replace(/\s/g, '')
+    const cleanAmount = normalizePhone(amount).replace(/\s/g, '')
+    if (networkName === 'Etisalat Cash') {
+      return `*777*${secretPin}*${cleanAmount}*${cleanPhone}*${cleanPhone}#`
+    }
+    if (networkName === 'Orange Cash') {
+      return `#7115*${cleanPhone}*${cleanAmount}#`
+    }
+    if (networkName === 'WE Cash') {
+      return `*551*${cleanPhone}*${cleanAmount}#`
+    }
+    // Vodafone Cash (default)
+    return `*9*7*${cleanPhone}*${cleanAmount}#`
   }
 
   function handleTransfer(walletIndex) {
@@ -404,50 +532,114 @@ async function startShift() {
     const network = getNetworkInfo(sim)
     if (!network) { alert('رقم الشريحة مش معروف'); return }
 
-    setPendingTransfer({ sim, network, to_number: transferPhone, amount: Number(transferAmount) })
-    localStorage.setItem('pendingTransfer', JSON.stringify({
-      sim, network, to_number: transferPhone, amount: Number(transferAmount)
-    }))
+    let secretPin = ''
+    if (network.name === 'Etisalat Cash') {
+      secretPin = window.prompt('من فضلك أدخل الرقم السري لمحفظة اتصالات كاش (PIN):')
+      if (!secretPin) return // Cancel the operation if PIN is empty or canceled
+    }
+
+    if (isCalling) return
+    setIsCalling(true)
+
+    // 1. Create pending transfer in DB FIRST (before USSD)
+    const { data: saved, error } = await supabase.from('transfers').insert({
+      shift_id: shift.id, employee_id: profile.id,
+      wallet_index: transferWallet,
+      from_number: sim,
+      to_number: normalizePhone(transferPhone),
+      amount: Number(transferAmount),
+      network: network.name,
+      status: 'pending',
+    }).select().single()
+
+    if (error || !saved) {
+      alert('فشل في إنشاء التحويل: ' + (error?.message || 'خطأ غير معروف'))
+      setIsCalling(false)
+      return
+    }
+
+    setTransfers([saved, ...transfers])
+    setPendingTransfer({ ...saved, network })
+    localStorage.setItem('pendingTransfer', JSON.stringify(saved))
     localStorage.setItem('transferWalletIndex', transferWallet)
 
-    const ussdCode = `${network.code}${transferPhone}*${transferAmount}#`
+    // 2. Execute USSD
+    const normalizedPhone = normalizePhone(transferPhone)
+    const normalizedAmount = normalizePhone(transferAmount)
+    const ussdCode = generateUssdCode(network.name, normalizedPhone, normalizedAmount, secretPin)
+
+    console.log('[USSD_DIAG] normalizedPhone:', JSON.stringify(normalizedPhone), 'type:', typeof normalizedPhone)
+    console.log('[USSD_DIAG] normalizedAmount:', JSON.stringify(normalizedAmount), 'type:', typeof normalizedAmount)
+    console.log('[USSD_DIAG] ussdCode:', JSON.stringify(ussdCode), 'length:', ussdCode.length)
+    console.log('[USSD_DIAG] charCodes:', [...ussdCode].map(c => c.charCodeAt(0)))
 
     if (window.Capacitor?.isNativePlatform()) {
       try {
-        const { isDefault } = await Phone.isDefaultDialer()
-        if (!isDefault) {
-          alert('فعّل التطبيق كتطبيق اتصال افتراضي أولاً')
-          await Phone.requestDefaultDialer()
-          const check = await Phone.isDefaultDialer()
-          setIsDefaultDialer(check.isDefault)
-          if (!check.isDefault) return
+        const status = await Phone.getDialerStatus?.() || await Phone.isDefaultDialer()
+        setIsDefaultDialer(status.isDefault)
+        if (!status.isDefault) {
+          const proceed = window.confirm(
+            'التطبيق مش مفعّل كتطبيق اتصال افتراضي.\n' +
+            'هنحاول التحويل على أي حال — فعّل "تفعيل التحويل التلقائي" للنتيجة الأفضل.\n\n' +
+            'تكمل؟'
+          )
+          if (!proceed) return
         }
         const result = await Phone.sendUssd({ code: ussdCode, simSlot: transferWallet })
         if (result.fallback) {
-          alert('تم فتح الاتصال — فعّل خدمة إمكانية الوصول لتقليل الخروج من التطبيق')
+          pushNotification('تم إرسال كود USSD — في انتظار تأكيد SMS', 'info', 'ussd_pending')
+        } else if (result.response) {
+          pushNotification('رد الشبكة: ' + result.response, 'info', 'ussd_pending')
         }
       } catch (err) {
+        // Mark transfer as failed
+        await supabase.from('transfers').update({ status: 'failed' }).eq('id', saved.id)
+        setTransfers(prev => prev.map(t => t.id === saved.id ? { ...t, status: 'failed' } : t))
         alert('فشل تنفيذ التحويل: ' + (err.message || err))
         setPendingTransfer(null)
+      } finally {
+        setIsCalling(false)
       }
       return
     }
 
     window.open(`tel:${encodeURIComponent(ussdCode)}`, '_blank')
+    setIsCalling(false)
   }
 
-  // ١. تأكيد التحويل وتسجيله
-  async function confirmTransfer() {
-    if (!pendingTransfer) return
-    const { data: saved } = await supabase.from('transfers').insert({
-      shift_id: shift.id, employee_id: profile.id,
-      wallet_index: transferWallet,
-      from_number: pendingTransfer.sim,
-      to_number: pendingTransfer.to_number,
-      amount: pendingTransfer.amount,
-      network: pendingTransfer.network.name,
-    }).select().single()
-    setTransfers([saved, ...transfers])
+  // Manual confirm — for when SMS matching fails or transfer is ambiguous
+  async function confirmTransferManually(transferId) {
+    const sim = sims[transferWallet]
+    const result = await manualConfirmTransfer({
+      transferId,
+      shiftId: shift.id,
+      simNumber: sim,
+      walletIndex: transferWallet,
+      wallets,
+    })
+    if (result) {
+      setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'completed', completed_at: new Date().toISOString() } : t))
+      // Update wallet balance
+      const currentClosing = Number(wallets[transferWallet]?.closing) || 0
+      const newClosing = currentClosing - result.amount
+      setWallets(prev => {
+        const updated = [...prev]
+        if (updated[transferWallet]) {
+          updated[transferWallet] = { ...updated[transferWallet], closing: String(newClosing) }
+        }
+        return updated
+      })
+      pushNotification('✅ تم تأكيد التحويل يدوياً', 'success')
+    }
+    setPendingTransfer(null)
+    localStorage.removeItem('pendingTransfer')
+    localStorage.removeItem('transferWalletIndex')
+  }
+
+  // Cancel a pending transfer
+  async function cancelTransfer(transferId) {
+    await supabase.from('transfers').update({ status: 'failed' }).eq('id', transferId)
+    setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'failed' } : t))
     setPendingTransfer(null)
     localStorage.removeItem('pendingTransfer')
     localStorage.removeItem('transferWalletIndex')
@@ -542,62 +734,181 @@ async function startShift() {
           {transferAmount && transferPhone && (
             <div style={{ ...styles.ussdBox, border: `2px dashed ${C.blue}` }}>
               <p style={styles.ussdLabel}>كود التحويل</p>
-              <p style={{ ...styles.ussdCode, color: C.blue }}>{network?.code}{transferPhone}*{transferAmount}#</p>
+              <p style={{ ...styles.ussdCode, color: C.blue }}>
+                {generateUssdCode(network?.name, transferPhone, transferAmount)}
+              </p>
             </div>
           )}
 
-          {/* ١. زرار الاتصال — لون واضح */}
+          {/* Commission Toggle */}
+          <div style={{ backgroundColor: cashCommission ? '#e8f5e9' : '#f5f5f5', border: `2px solid ${cashCommission ? '#4caf50' : '#ccc'}`, borderRadius: '12px', padding: '14px', marginBottom: '10px', transition: 'all 0.3s' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label style={{ fontSize: '15px', fontWeight: 'bold', color: cashCommission ? '#2e7d32' : '#666' }}>
+                💵 عمولة كاش على الاستلام
+              </label>
+              <button onClick={() => setCashCommission(!cashCommission)}
+                style={{ width: '52px', height: '28px', borderRadius: '14px', border: 'none', cursor: 'pointer',
+                  backgroundColor: cashCommission ? '#4caf50' : '#ccc', position: 'relative', transition: 'background-color 0.3s' }}>
+                <span style={{ position: 'absolute', top: '3px', width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#fff', transition: 'left 0.3s',
+                  left: cashCommission ? '27px' : '3px', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
+              </button>
+            </div>
+            {cashCommission && (
+              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <label style={{ fontSize: '14px', color: '#555' }}>مبلغ العمولة:</label>
+                <input type="number" value={commissionRate} onChange={e => setCommissionRate(e.target.value)}
+                  style={{ width: '80px', padding: '8px 10px', border: '2px solid #4caf50', borderRadius: '8px', fontSize: '16px', textAlign: 'center', fontWeight: 'bold' }} />
+                <span style={{ fontSize: '14px', color: '#555' }}>جنيه</span>
+              </div>
+            )}
+            {cashCommission && (
+              <p style={{ fontSize: '12px', color: '#888', marginTop: '8px' }}>
+                ℹ️ لما حد يبعتلك فلوس، العمولة هتتسجل تلقائياً في الدرج
+              </p>
+            )}
+          </div>
+
+          {/* زرار الاتصال — يظهر فقط لو مفيش تحويل معلق */}
           {!pendingTransfer && (
-            <button style={styles.transferBtn} onClick={initiateCall}>
+            <button style={{ ...styles.transferBtn, opacity: isCalling ? 0.6 : 1, cursor: isCalling ? 'wait' : 'pointer' }} onClick={initiateCall} disabled={isCalling}>
               <span style={{ fontSize: '28px' }}>📲</span>
-              <span style={{ fontSize: '22px', fontWeight: 'bold', marginRight: '10px' }}>اتصل للتحويل</span>
+              <span style={{ fontSize: '22px', fontWeight: 'bold', marginRight: '10px' }}>
+                {isCalling ? 'جاري الاتصال...' : 'اتصل للتحويل'}
+              </span>
             </button>
           )}
 
-          {/* ١. تأكيد بعد الاتصال */}
+          {/* تحويل معلق — في انتظار تأكيد SMS */}
           {pendingTransfer && (
             <div style={styles.confirmBox}>
               <p style={{ fontWeight: 'bold', fontSize: '18px', color: '#333', marginBottom: '8px', textAlign: 'center' }}>
-                هل اتعمل التحويل؟
+                ⏳ في انتظار تأكيد SMS...
               </p>
               <p style={{ textAlign: 'center', color: '#555', marginBottom: '16px', fontSize: '16px' }}>
                 {pendingTransfer.amount} جنيه ← {pendingTransfer.to_number}
               </p>
+              <p style={{ textAlign: 'center', color: '#888', fontSize: '13px', marginBottom: '16px' }}>
+                التحويل هيتأكد تلقائياً لما الرسالة توصل
+              </p>
               <div style={{ display: 'flex', gap: '10px' }}>
-                <button style={{ ...styles.confirmYesBtn }} onClick={confirmTransfer}>
-                  ✅ أيوه اتعمل
+                <button style={{ ...styles.confirmYesBtn }} onClick={() => confirmTransferManually(pendingTransfer.id)}>
+                  ✅ تأكيد يدوي
                 </button>
-                <button style={{ ...styles.confirmNoBtn }} onClick={() => {
-  setPendingTransfer(null)
-  localStorage.removeItem('pendingTransfer')
-localStorage.removeItem('transferWalletIndex')
-}}>
-  ❌ اتكنسل
-</button>
+                <button style={{ ...styles.confirmNoBtn }} onClick={() => cancelTransfer(pendingTransfer.id)}>
+                  ❌ إلغاء التحويل
+                </button>
               </div>
             </div>
           )}
 
-          {/* العمليات السابقة */}
+          {/* Persistent Notifications */}
+          {notifications.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
+              {notifications.map(n => (
+                <div key={n.id} style={{
+                  padding: '14px 18px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                  fontWeight: 'bold', fontSize: '16px',
+                  backgroundColor: n.type === 'success' ? '#e8f5e9' : n.type === 'warning' ? '#fff8e1' : '#e3f2fd',
+                  color: n.type === 'success' ? '#2e7d32' : n.type === 'warning' ? '#f57f17' : '#1565c0',
+                  border: `2px solid ${n.type === 'success' ? '#66bb6a' : n.type === 'warning' ? '#ffc107' : '#42a5f5'}`,
+                }}>
+                  <span style={{ flex: 1, textAlign: 'right' }}>{n.message}</span>
+                  <button onClick={() => setNotifications(prev => prev.filter(x => x.id !== n.id))}
+                    style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', fontWeight: 'bold', paddingRight: '15px' }}>
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* العمليات السابقة (مجمعة حسب الشريحة) */}
           {transfers.length > 0 && (
             <div>
               <h3 style={styles.transferHistoryTitle}>العمليات السابقة</h3>
-              {transfers.map(t => (
-                <div key={t.id} style={{ ...styles.transferHistoryCard, borderRight: `4px solid ${C.blue}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                    <div>
-                      <p style={styles.transferHistoryRow}>إلى: <span style={styles.transferHistoryVal}>{t.to_number}</span></p>
-                      <p style={styles.transferHistoryRow}>المبلغ: <span style={{ ...styles.transferHistoryVal, color: C.blue }}>{t.amount} جنيه</span></p>
-                      <p style={styles.transferHistoryRow}>الوقت: <span style={styles.transferHistoryVal}>
-                        {new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
-                      </span></p>
-                    </div>
-                    <button onClick={async () => {
-                      if (!window.confirm('حذف العملية؟')) return
-                      await supabase.from('transfers').delete().eq('id', t.id)
-                      setTransfers(transfers.filter(x => x.id !== t.id))
-                    }} style={styles.deleteTransferBtn}>🗑</button>
+              {Object.entries(
+                transfers.reduce((acc, t) => {
+                  const key = t.from_number || 'غير محدد';
+                  if (!acc[key]) acc[key] = [];
+                  acc[key].push(t);
+                  return acc;
+                }, {})
+              ).map(([simNumber, simTransfers]) => (
+                <div key={simNumber} style={{ marginBottom: '25px' }}>
+                  <div style={{ backgroundColor: '#e3f2fd', padding: '8px 12px', borderRadius: '8px', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px', border: `1px solid ${C.blue}40` }}>
+                    <span style={{ fontSize: '18px' }}>📱</span>
+                    <p style={{ margin: 0, fontWeight: 'bold', fontSize: '15px', color: C.blue }}>شريحة رقم: <span style={{ direction: 'ltr', display: 'inline-block' }}>{simNumber}</span></p>
                   </div>
+                  {simTransfers.map(t => {
+                    const statusColors = {
+                      pending: '#ff9800',
+                      completed: '#4caf50',
+                      ambiguous: '#f44336',
+                      failed: '#9e9e9e',
+                    }
+                    const statusLabels = {
+                      pending: '⏳ معلق',
+                      completed: '✅ مكتمل',
+                      ambiguous: '⚠️ يحتاج مراجعة',
+                      failed: '❌ فشل',
+                    }
+                    const isSent = sims.includes(t.from_number)
+                    const directionBadge = isSent
+                      ? { label: '📤 صادر', bg: '#ffebee', color: '#c62828', border: '#ef9a9a' }
+                      : { label: '📥 وارد', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
+                    const borderColor = statusColors[t.status] || C.blue
+                    const isExpanded = expandedSmsId === t.id
+                    return (
+                      <div key={t.id} style={{ ...styles.transferHistoryCard, borderRight: `4px solid ${borderColor}`, marginBottom: '10px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                          <div>
+                            <div style={{ display: 'inline-block', padding: '2px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold', marginBottom: '6px',
+                              backgroundColor: directionBadge.bg, color: directionBadge.color, border: `1px solid ${directionBadge.border}` }}>
+                              {directionBadge.label}
+                            </div>
+                            <p style={styles.transferHistoryRow}>{isSent ? 'إلى' : 'من'}: <span style={styles.transferHistoryVal}>{isSent ? t.to_number : t.from_number}</span></p>
+                            <p style={styles.transferHistoryRow}>المبلغ: <span style={{ ...styles.transferHistoryVal, color: isSent ? '#c62828' : '#2e7d32' }}>{isSent ? '-' : '+'}{t.amount} جنيه</span></p>
+                            <p style={styles.transferHistoryRow}>الوقت: <span style={styles.transferHistoryVal}>
+                              {new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                            </span></p>
+                            <p style={{ fontSize: '14px', fontWeight: 'bold', color: borderColor, marginTop: '4px' }}>
+                              {statusLabels[t.status] || t.status}
+                              {t.completed_at && ` — ${new Date(t.completed_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`}
+                            </p>
+                            
+                            {/* View SMS Button */}
+                            {t.status === 'completed' && (t.sms_transactions?.body || t.sms_transactions?.[0]?.body) && (
+                              <button onClick={() => setExpandedSmsId(isExpanded ? null : t.id)}
+                                style={{ marginTop: '8px', padding: '4px 8px', backgroundColor: '#f0f0f0', border: '1px solid #ccc', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                {isExpanded ? '🔽 إخفاء الرسالة' : '✉️ عرض رسالة التأكيد'}
+                              </button>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                            {(t.status === 'ambiguous' || t.status === 'pending') && (
+                              <button onClick={() => confirmTransferManually(t.id)}
+                                style={{ padding: '6px 12px', backgroundColor: '#4caf50', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 'bold' }}>
+                                ✅ تأكيد
+                              </button>
+                            )}
+                            {t.status !== 'completed' && (
+                              <button onClick={async () => {
+                                if (!window.confirm('حذف العملية؟')) return
+                                await supabase.from('transfers').delete().eq('id', t.id)
+                                setTransfers(transfers.filter(x => x.id !== t.id))
+                              }} style={styles.deleteTransferBtn}>🗑</button>
+                            )}
+                          </div>
+                        </div>
+                        {/* Expanded SMS Body */}
+                        {isExpanded && (t.sms_transactions?.body || t.sms_transactions?.[0]?.body) && (
+                          <div style={{ marginTop: '10px', padding: '10px', backgroundColor: '#fff9c4', border: '1px solid #fff59d', borderRadius: '8px', fontSize: '13px', color: '#555', lineHeight: '1.4' }}>
+                            {t.sms_transactions?.body || t.sms_transactions?.[0]?.body}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
               ))}
             </div>
@@ -651,30 +962,7 @@ localStorage.removeItem('transferWalletIndex')
       </div>
 
       {lastSaved && <div style={styles.savedBanner}>✅ تم الحفظ تلقائياً</div>}
-      {window.Capacitor?.isNativePlatform() && isDefaultDialer === false && (
-        <div style={{ backgroundColor: '#fff3e0', padding: '12px 16px', textAlign: 'center', borderBottom: '2px solid #ff9800' }}>
-          <p style={{ fontSize: '13px', color: '#e65100', marginBottom: '8px' }}>
-            عشان التحويل يشتغل جوه التطبيق — فعّل التطبيق كتطبيق اتصال افتراضي
-          </p>
-          <button
-            style={{ backgroundColor: '#ff9800', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '14px', cursor: 'pointer', marginLeft: '8px' }}
-            onClick={async () => {
-              try {
-                const result = await Phone.requestDefaultDialer()
-                setIsDefaultDialer(result.isDefault)
-              } catch {
-                alert('تعذّر فتح إعدادات تطبيق الاتصال — جرّب من إعدادات Android')
-              }
-            }}>
-            تفعيل التحويل التلقائي
-          </button>
-          <button
-            style={{ backgroundColor: '#607d8b', color: '#fff', border: 'none', borderRadius: '8px', padding: '8px 16px', fontSize: '14px', cursor: 'pointer' }}
-            onClick={() => Phone.openAccessibilitySettings?.()}>
-            تفعيل خدمة USSD
-          </button>
-        </div>
-      )}
+      {/* USSD enable banner hidden */}
 
       <div style={styles.tabs}>
         {sections.map(s => (
@@ -694,16 +982,22 @@ localStorage.removeItem('transferWalletIndex')
               <div key={i} style={styles.card}>
                 <p style={styles.machineName}>{machine.machine_name}</p>
                 <div style={styles.row}>
-                  {['opening', 'additions', 'collections', 'closing'].map(field => (
+             {['opening', 'additions', 'collections'].map(field => (
                     <div key={field} style={styles.fieldGroup}>
                       <label style={styles.label}>
-                        {field === 'opening' ? 'البداية' : field === 'additions' ? 'إضافة' : field === 'collections' ? 'تحصيل' : 'النهاية'}
+                        {field === 'opening' ? 'البداية' : field === 'additions' ? 'إضافة' : 'تحصيل'}
                       </label>
                       {/* ٦. input 3D */}
                       <input style={styles.input3d} type="number" value={machine[field]}
                         onChange={e => updateFawry(i, field, e.target.value)} />
                     </div>
                   ))}
+                  <div style={styles.fieldGroup}>
+                    <label style={styles.label}>النهاية</label>
+                    <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
+                      {(Number(machine.opening || 0) + Number(machine.additions || 0) - Number(machine.collections || 0))}
+                    </div>
+                  </div>
                 </div>
               </div>
             ))}
@@ -721,7 +1015,9 @@ localStorage.removeItem('transferWalletIndex')
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
-                  <input style={styles.input3d} type="number" value={drawerClosing} onChange={e => setDrawerClosing(e.target.value)} />
+                  <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
+                    {(Number(drawerOpening || 0) + movements.reduce((sum, m) => sum + (m.type === 'in' ? Number(m.amount || 0) : -Number(m.amount || 0)), 0))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -808,8 +1104,9 @@ localStorage.removeItem('transferWalletIndex')
                     </div>
                     <div style={styles.fieldGroup}>
                       <label style={styles.label}>النهاية</label>
-                      <input style={styles.input3d} type="number" value={wallet.closing}
-                        onChange={e => updateWallet(i, 'closing', e.target.value)} />
+                      <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
+                        {wallet.closing || wallet.opening || 0}
+                      </div>
                     </div>
                   </div>
                   <button style={{ ...styles.walletTransferBtn, backgroundColor: network?.color || C.blue }}
@@ -835,8 +1132,9 @@ localStorage.removeItem('transferWalletIndex')
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
-                  <input style={styles.input3d} type="number" value={instagram.closing}
-                    onChange={e => setInstagram({ ...instagram, closing: e.target.value })} />
+                  <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
+                    {(Number(instagram.opening || 0) + instapayTransactions.reduce((sum, t) => sum + Number(t.amount || 0), 0))}
+                  </div>
                 </div>
               </div>
             </div>

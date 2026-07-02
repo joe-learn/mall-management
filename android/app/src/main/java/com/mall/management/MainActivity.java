@@ -37,17 +37,30 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "MallMainActivity";
-    private static final int REQUEST_DEFAULT_DIALER = 1001;
     private static final String PREFS = "mall_management";
+
+    private static final String[] SIM_SLOT_EXTRAS = {
+        "com.android.phone.extra.slot",
+        "com.android.phone.extra.SUBSCRIPTION",
+        "com.android.phone.force.slot",
+        "subscription",
+        "slot",
+        "simslot",
+        "sim_slot",
+        "simSlot",
+        "slot_id",
+        "simId",
+        "phone",
+        "android.telephony.extra.SLOT_INDEX"
+    };
 
     private ActivityResultLauncher<Intent> defaultDialerLauncher;
     private PluginCall pendingDialerCall;
     private PluginCall pendingUssdCall;
 
     @Override
-    public void onCreate(Bundle savedInstanceState) {
+    protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(PhonePlugin.class);
-        super.onCreate(savedInstanceState);
 
         defaultDialerLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
@@ -55,11 +68,25 @@ public class MainActivity extends BridgeActivity {
                 if (pendingDialerCall != null) {
                     JSObject ret = new JSObject();
                     ret.put("isDefault", isDefaultDialer());
+                    ret.put("roleAvailable", isDialerRoleAvailable());
                     pendingDialerCall.resolve(ret);
                     pendingDialerCall = null;
                 }
             }
         );
+
+        super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_DIAL.equals(action) || Intent.ACTION_VIEW.equals(action)
+            || Intent.ACTION_CALL.equals(action)) {
+            Log.d(TAG, "Ignoring dial intent so WebView stays active: " + action);
+        }
     }
 
     void launchDefaultDialerRequest(PluginCall call) {
@@ -67,6 +94,7 @@ public class MainActivity extends BridgeActivity {
         if (isDefaultDialer()) {
             JSObject ret = new JSObject();
             ret.put("isDefault", true);
+            ret.put("roleAvailable", true);
             call.resolve(ret);
             pendingDialerCall = null;
             return;
@@ -75,29 +103,54 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             RoleManager roleManager = getSystemService(RoleManager.class);
             if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER)) {
-                defaultDialerLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER));
-                return;
+                try {
+                    defaultDialerLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER));
+                    return;
+                } catch (Exception e) {
+                    Log.w(TAG, "Role intent failed, trying telecom settings", e);
+                }
             }
-            call.reject("Default dialer role is not available on this device");
-            pendingDialerCall = null;
-            return;
         }
 
-        TelecomManager telecomManager = getSystemService(TelecomManager.class);
-        if (telecomManager != null) {
+        try {
             Intent intent = new Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER);
             intent.putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, getPackageName());
             defaultDialerLauncher.launch(intent);
             return;
+        } catch (Exception e) {
+            Log.w(TAG, "Telecom change dialer failed, opening default apps settings", e);
         }
 
-        call.reject("TelecomManager unavailable");
-        pendingDialerCall = null;
+        try {
+            Intent settings = new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS);
+            defaultDialerLauncher.launch(settings);
+        } catch (Exception e) {
+            call.reject("Cannot open default dialer settings: " + e.getMessage());
+            pendingDialerCall = null;
+        }
     }
 
     boolean isDefaultDialer() {
         TelecomManager telecomManager = getSystemService(TelecomManager.class);
         return telecomManager != null && getPackageName().equals(telecomManager.getDefaultDialerPackage());
+    }
+
+    boolean isDialerRoleAvailable() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            RoleManager roleManager = getSystemService(RoleManager.class);
+            return roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_DIALER);
+        }
+        return true;
+    }
+
+    JSObject getDialerStatusObject() {
+        JSObject ret = new JSObject();
+        ret.put("isDefault", isDefaultDialer());
+        ret.put("roleAvailable", isDialerRoleAvailable());
+        TelecomManager tm = getSystemService(TelecomManager.class);
+        ret.put("currentDefault", tm != null ? tm.getDefaultDialerPackage() : "");
+        ret.put("packageName", getPackageName());
+        return ret;
     }
 
     void executeUssd(PluginCall call) {
@@ -119,33 +172,39 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void sendUssdRequest(String code, int simSlot, PluginCall call) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            fallbackDialUssd(code, call);
-            return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isDefaultDialer()) {
+            TelephonyManager telephonyManager = getTelephonyManagerForSlot(simSlot);
+            if (telephonyManager != null) {
+                Handler handler = new Handler(Looper.getMainLooper());
+                Log.d("USSD_DIAG", "sendUssdRequest code=\"" + code + "\" len=" + code.length());
+                StringBuilder hex = new StringBuilder();
+                for (int i = 0; i < code.length(); i++) {
+                    hex.append(String.format("%04x ", (int) code.charAt(i)));
+                }
+                Log.d("USSD_DIAG", "sendUssdRequest charDump: " + hex.toString().trim());
+                telephonyManager.sendUssdRequest(code, new TelephonyManager.UssdResponseCallback() {
+                    @Override
+                    public void onReceiveUssdResponse(TelephonyManager tm, String request, CharSequence response) {
+                        runOnUiThread(() -> {
+                            JSObject ret = new JSObject();
+                            ret.put("success", true);
+                            ret.put("method", "sendUssdRequest");
+                            ret.put("response", response != null ? response.toString() : "");
+                            call.resolve(ret);
+                        });
+                    }
+
+                    @Override
+                    public void onReceiveUssdResponseFailed(TelephonyManager tm, String request, int failureCode) {
+                        Log.w(TAG, "sendUssdRequest failed: " + failureCode);
+                        runOnUiThread(() -> fallbackDialUssd(code, simSlot, call));
+                    }
+                }, handler);
+                return;
+            }
         }
 
-        TelephonyManager telephonyManager = getTelephonyManagerForSlot(simSlot);
-        if (telephonyManager == null) {
-            call.reject("No SIM found for slot " + simSlot);
-            return;
-        }
-
-        Handler handler = new Handler(Looper.getMainLooper());
-        telephonyManager.sendUssdRequest(code, new TelephonyManager.UssdResponseCallback() {
-            @Override
-            public void onReceiveUssdResponse(TelephonyManager tm, String request, CharSequence response) {
-                JSObject ret = new JSObject();
-                ret.put("success", true);
-                ret.put("response", response != null ? response.toString() : "");
-                call.resolve(ret);
-            }
-
-            @Override
-            public void onReceiveUssdResponseFailed(TelephonyManager tm, String request, int failureCode) {
-                Log.w(TAG, "sendUssdRequest failed: " + failureCode + ", falling back to dialer intent");
-                fallbackDialUssd(code, call);
-            }
-        }, handler);
+        fallbackDialUssd(code, simSlot, call);
     }
 
     private TelephonyManager getTelephonyManagerForSlot(int simSlot) {
@@ -162,21 +221,75 @@ public class MainActivity extends BridgeActivity {
         List<SubscriptionInfo> subscriptions = subscriptionManager.getActiveSubscriptionInfoList();
         if (subscriptions == null || subscriptions.isEmpty()) return base;
 
-        int index = Math.max(0, Math.min(simSlot, subscriptions.size() - 1));
-        SubscriptionInfo info = subscriptions.get(index);
+        SubscriptionInfo selected = null;
+        for (SubscriptionInfo info : subscriptions) {
+            if (info.getSimSlotIndex() == simSlot) {
+                selected = info;
+                break;
+            }
+        }
+        if (selected == null) {
+            int index = Math.max(0, Math.min(simSlot, subscriptions.size() - 1));
+            selected = subscriptions.get(index);
+        }
+
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        prefs.edit().putInt("subscription_slot_" + info.getSubscriptionId(), index).apply();
-        return base.createForSubscriptionId(info.getSubscriptionId());
+        prefs.edit()
+            .putInt("subscription_slot_" + selected.getSubscriptionId(), selected.getSimSlotIndex())
+            .apply();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            return base.createForSubscriptionId(selected.getSubscriptionId());
+        }
+        return base;
     }
 
-    private void fallbackDialUssd(String code, PluginCall call) {
+    private int getSubscriptionIdForSlot(int simSlot) {
+        SubscriptionManager sm = getSystemService(SubscriptionManager.class);
+        if (sm == null) return -1;
+        List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
+        if (subs == null) return -1;
+        for (SubscriptionInfo info : subs) {
+            if (info.getSimSlotIndex() == simSlot) return info.getSubscriptionId();
+        }
+        if (simSlot >= 0 && simSlot < subs.size()) {
+            return subs.get(simSlot).getSubscriptionId();
+        }
+        return subs.get(0).getSubscriptionId();
+    }
+
+    private void fallbackDialUssd(String code, int simSlot, PluginCall call) {
+        String dialCode = code.replace("#", "%23");
+
         Intent intent = new Intent(Intent.ACTION_CALL);
-        intent.setData(Uri.fromParts("tel", code, null));
-        startActivity(intent);
-        JSObject ret = new JSObject();
-        ret.put("success", true);
-        ret.put("fallback", true);
-        call.resolve(ret);
+        intent.setData(Uri.parse("tel:" + dialCode));
+
+        Log.d("USSD_DIAG", "fallback originalCode=\"" + code + "\" len=" + code.length());
+        Log.d("USSD_DIAG", "fallback dialCode=\"" + dialCode + "\" len=" + dialCode.length());
+        Log.d("USSD_DIAG", "fallback URI=" + intent.getData().toString());
+
+        int subscriptionId = getSubscriptionIdForSlot(simSlot);
+        intent.putExtra("com.android.phone.force.slot", true);
+        intent.putExtra("com.android.phone.extra.slot", simSlot);
+        if (subscriptionId >= 0) {
+            intent.putExtra("com.android.phone.extra.SUBSCRIPTION", subscriptionId);
+            intent.putExtra("subscription", subscriptionId);
+        }
+        for (String extra : SIM_SLOT_EXTRAS) {
+            intent.putExtra(extra, simSlot);
+        }
+
+        try {
+            startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("success", true);
+            ret.put("fallback", true);
+            ret.put("method", "ACTION_CALL");
+            ret.put("simSlot", simSlot);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Failed to dial USSD: " + e.getMessage());
+        }
     }
 
     @Override
@@ -197,7 +310,10 @@ public class MainActivity extends BridgeActivity {
     @CapacitorPlugin(
         name = "Phone",
         permissions = {
-            @Permission(alias = "phone", strings = { Manifest.permission.CALL_PHONE }),
+            @Permission(alias = "phone", strings = {
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_PHONE_STATE
+            }),
             @Permission(alias = "sms", strings = {
                 Manifest.permission.RECEIVE_SMS,
                 Manifest.permission.READ_SMS
@@ -214,14 +330,13 @@ public class MainActivity extends BridgeActivity {
             smsReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
+                    // Pass raw SMS data only — classification happens in JS (smsProcessor.js)
                     JSObject data = new JSObject();
                     data.put("sender", intent.getStringExtra("sender"));
                     data.put("body", intent.getStringExtra("body"));
-                    data.put("amount", intent.getDoubleExtra("amount", 0));
-                    data.put("type", intent.getStringExtra("type"));
                     data.put("walletSlot", intent.getIntExtra("walletSlot", 0));
                     data.put("shiftId", intent.getStringExtra("shiftId"));
-                    data.put("phoneHint", intent.getStringExtra("phoneHint"));
+                    data.put("simNumber", intent.getStringExtra("simNumber"));
                     notifyListeners("smsReceived", data);
                 }
             };
@@ -246,9 +361,21 @@ public class MainActivity extends BridgeActivity {
         @PluginMethod
         public void isDefaultDialer(PluginCall call) {
             MainActivity activity = (MainActivity) getActivity();
-            JSObject ret = new JSObject();
-            ret.put("isDefault", activity != null && activity.isDefaultDialer());
-            call.resolve(ret);
+            if (activity == null) {
+                call.reject("Activity unavailable");
+                return;
+            }
+            call.resolve(activity.getDialerStatusObject());
+        }
+
+        @PluginMethod
+        public void getDialerStatus(PluginCall call) {
+            MainActivity activity = (MainActivity) getActivity();
+            if (activity == null) {
+                call.reject("Activity unavailable");
+                return;
+            }
+            call.resolve(activity.getDialerStatusObject());
         }
 
         @PluginMethod
@@ -310,6 +437,7 @@ public class MainActivity extends BridgeActivity {
             JSArray sims = call.getArray("sims");
             SharedPreferences prefs = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = prefs.edit().putString("active_shift_id", shiftId);
+
             if (sims != null) {
                 for (int i = 0; i < sims.length() && i < 5; i++) {
                     try {
@@ -319,6 +447,22 @@ public class MainActivity extends BridgeActivity {
                     }
                 }
             }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                SubscriptionManager sm = getContext().getSystemService(SubscriptionManager.class);
+                if (sm != null) {
+                    List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
+                    if (subs != null) {
+                        for (SubscriptionInfo info : subs) {
+                            editor.putInt(
+                                "subscription_slot_" + info.getSubscriptionId(),
+                                info.getSimSlotIndex()
+                            );
+                        }
+                    }
+                }
+            }
+
             editor.apply();
             call.resolve();
         }

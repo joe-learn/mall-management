@@ -8,21 +8,51 @@ import java.util.List;
 
 public class USSDAccessibilityService extends AccessibilityService {
 
+    private static final String[] CONFIRM_BUTTONS = {
+        "Send", "OK", "SEND", "Ok", "Yes", "Call",
+        "إرسال", "موافق", "نعم", "اتصال", "تأكيد", "تم"
+    };
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (event.getClassName() != null && 
-                event.getClassName().toString().contains("AlertDialog")) {
-                AccessibilityNodeInfo rootNode = getRootInActiveWindow();
-                if (rootNode != null) {
-                    String[] buttonTexts = {"Send", "OK", "إرسال", "موافق", "SEND"};
-                    for (String text : buttonTexts) {
-                        List<AccessibilityNodeInfo> buttons = rootNode.findAccessibilityNodeInfosByText(text);
-                        for (AccessibilityNodeInfo button : buttons) {
-                            button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                        }
+        int type = event.getEventType();
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            return;
+        }
+
+        CharSequence className = event.getClassName();
+        CharSequence packageName = event.getPackageName();
+        if (packageName == null) return;
+
+        String pkg = packageName.toString();
+        boolean ussdWindow = pkg.contains("phone") || pkg.contains("telecom")
+            || pkg.contains("dialer") || pkg.contains("systemui")
+            || (className != null && className.toString().contains("AlertDialog"));
+
+        if (!ussdWindow) return;
+
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+
+        clickConfirmButtons(root);
+        root.recycle();
+    }
+
+    private void clickConfirmButtons(AccessibilityNodeInfo root) {
+        for (String text : CONFIRM_BUTTONS) {
+            List<AccessibilityNodeInfo> buttons = root.findAccessibilityNodeInfosByText(text);
+            for (AccessibilityNodeInfo button : buttons) {
+                if (button.isClickable()) {
+                    button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                } else {
+                    AccessibilityNodeInfo parent = button.getParent();
+                    if (parent != null && parent.isClickable()) {
+                        parent.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                        parent.recycle();
                     }
                 }
+                button.recycle();
             }
         }
     }
@@ -33,10 +63,20 @@ public class USSDAccessibilityService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         AccessibilityServiceInfo info = new AccessibilityServiceInfo();
-        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | 
-                         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
-        info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+        info.packageNames = new String[] {
+            "com.android.phone",
+            "com.android.server.telecom",
+            "com.google.android.dialer",
+            "com.coloros.phone",
+            "com.oplus.dialer",
+            "com.realme.dialer",
+            "com.samsung.android.dialer"
+        };
         setServiceInfo(info);
     }
 }
