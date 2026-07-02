@@ -4,11 +4,11 @@ import { supabaseAdmin } from '../supabaseAdmin'
 import { useAuth } from '../context/AuthContext'
 
 const C = {
-  blue: '#1a237e',
-  red: '#c62828',
-  green: '#2e7d32',
+  blue: 'var(--primary)',
+  red: 'var(--danger)',
+  green: 'var(--success)',
   white: '#ffffff',
-  bg: '#f0f2ff',
+  bg: 'var(--slate-50)',
 }
 
 export default function AdminDashboard() {
@@ -490,15 +490,17 @@ export default function AdminDashboard() {
         }
         
         .shimmer-btn {
-          background: linear-gradient(90deg, #1a237e 0%, #3949ab 40%, #1a237e 60%, #1a237e 100%);
+          background: linear-gradient(90deg, var(--primary) 0%, var(--primary-hover) 40%, var(--primary) 60%, var(--primary) 100%);
           background-size: 200% auto;
           animation: shimmer 2s linear infinite;
+          color:white !important;
         }
         
         .shimmer-btn-red {
-          background: linear-gradient(90deg, #c62828 0%, #ef5350 40%, #c62828 60%, #c62828 100%);
+          background: linear-gradient(90deg, var(--danger) 0%, var(--danger-hover) 40%, var(--danger) 60%, var(--danger) 100%);
           background-size: 200% auto;
           animation: shimmer 2s linear infinite;
+          color:white !important;
         }
       `}
       </style>
@@ -534,46 +536,42 @@ export default function AdminDashboard() {
               <div>
                 <h3 style={{ ...styles.sectionTitle, marginTop: '20px' }}>الورديات</h3>
                 {shifts.map(s => (
-  <div key={s.id} style={{ ...styles.shiftCard, ...(selectedShift === s.id ? styles.activeShift : {}) }}>
-    
-    {/* معلومات الوردية — قابلة للضغط للتفاصيل */}
-    <div onClick={() => loadShiftDetails(s)}>
-      <div style={styles.shiftRow}>
-        <span style={styles.shiftName}>{s.users?.name}</span>
-        <span style={{ ...styles.shiftStatus, color: s.status === 'open' ? C.green : C.red }}>
-          {s.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
-        </span>
-      </div>
-      <div style={styles.shiftRow}>
-        <p style={styles.shiftDate}>{s.date}</p>
-        <p style={styles.shiftDate}>
-          {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-          {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
-        </p>
-      </div>
-      {/* رقم الوردية */}
-      <p style={{ fontSize: '12px', color: '#aaa', marginTop: '4px' }}>
-        وردية رقم {s.shift_number || 1}
-      </p>
-    </div>
+                  <div key={s.id} style={{ ...styles.shiftCard, ...(selectedShift === s.id ? styles.activeShift : {}) }}>
+                    <div onClick={() => loadShiftDetails(s)}>
+                      <div style={styles.shiftRow}>
+                        <span style={styles.shiftName}>{s.users?.name}</span>
+                        <span style={{ ...styles.shiftStatus, color: s.status === 'open' ? C.green : C.red }}>
+                          {s.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
+                        </span>
+                      </div>
+                      <div style={styles.shiftRow}>
+                        <p style={styles.shiftDate}>{s.date}</p>
+                        <p style={styles.shiftDate}>
+                          {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
+                          {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
+                        </p>
+                      </div>
+                      <p style={{ fontSize: '12px', color: '#aaa', marginTop: '4px' }}>
+                        وردية رقم {s.shift_number || 1}
+                      </p>
+                    </div>
 
-    {/* زرار إغلاق للأدمن — بس لو مفتوحة */}
-    {s.status === 'open' && (
-      <button
-        style={{ marginTop: '10px', width: '100%', padding: '8px', backgroundColor: C.red, color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
-        onClick={async (e) => {
-          e.stopPropagation()
-          if (!window.confirm(`هل تريد إغلاق وردية ${s.users?.name}؟`)) return
-          await supabase.from('shifts')
-            .update({ status: 'closed', end_time: new Date().toISOString() })
-            .eq('id', s.id)
-          fetchShifts(selectedBranch)
-        }}>
-        🔒 إغلاق الوردية
-      </button>
-    )}
-  </div>
-))}
+                    {s.status === 'open' && (
+                      <button
+                        style={{ marginTop: '10px', width: '100%', padding: '8px', backgroundColor: C.red, color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
+                        onClick={async (e) => {
+                          e.stopPropagation()
+                          if (!window.confirm(`هل تريد إغلاق وردية ${s.users?.name}؟`)) return
+                          await supabase.from('shifts')
+                            .update({ status: 'closed', end_time: new Date().toISOString() })
+                            .eq('id', s.id)
+                          fetchShifts(selectedBranch)
+                        }}>
+                        🔒 إغلاق الوردية
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -603,8 +601,8 @@ export default function AdminDashboard() {
                 <option value="">اختار الفرع</option>
                 {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
-                  <button style={styles.addBtn} className="shimmer-btn" onClick={addEmployee} disabled={addingEmployee}>
-                  {addingEmployee ? 'جاري الإضافة...' : 'إضافة موظف'}
+              <button style={styles.addBtn} className="shimmer-btn" onClick={addEmployee} disabled={addingEmployee}>
+                {addingEmployee ? 'جاري الإضافة...' : 'إضافة موظف'}
               </button>
             </div>
 
@@ -653,111 +651,230 @@ export default function AdminDashboard() {
   )
 }
 
+
 const styles = {
-  container: { maxWidth: '500px', margin: '0 auto', direction: 'rtl', paddingBottom: '40px', backgroundColor: '#f0f2ff', minHeight: '100vh' },
-  center: { textAlign: 'center', marginTop: '50px', fontSize: '20px' },
-  header: { backgroundColor: C.blue, color: C.white, padding: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 4px 15px rgba(26,35,126,0.4)' },
-  headerTitle: { fontWeight: 'bold', fontSize: '20px', color: C.white },
-  logoutBtn: { backgroundColor: 'transparent', border: '1px solid #fff', color: '#fff', padding: '8px 16px', borderRadius: '20px', cursor: 'pointer', fontSize: '14px' },
-  tabs: { display: 'flex', backgroundColor: C.white, borderBottom: `3px solid ${C.blue}`, boxShadow: '0 2px 8px rgba(0,0,0,0.08)' },
-  tab: { flex: 1, padding: '16px', border: 'none', backgroundColor: 'transparent', cursor: 'pointer', fontSize: '15px', color: '#666', fontWeight: 'bold', transition: 'all 0.2s' },
-  activeTab: { color: C.white, backgroundColor: C.blue },
-  content: { padding: '16px' },
-  sectionTitle: { fontSize: '18px', fontWeight: 'bold', marginBottom: '14px', color: C.blue },
+  container: {
+    maxWidth: '500px',
+    margin: '0 auto',
+    direction: 'rtl',
+    paddingBottom: '40px',
+    backgroundColor: 'var(--slate-50)',
+    minHeight: '100vh',
+    boxShadow: '0 0 30px rgba(0, 0, 0, 0.05)',
+  },
+  center: {
+    textAlign: 'center',
+    marginTop: '80px',
+    fontSize: '20px',
+    fontWeight: '700',
+    color: 'var(--slate-500)',
+  },
+  header: {
+    background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
+    color: C.white,
+    padding: '20px 24px',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    boxShadow: 'var(--shadow-md)',
+  },
+  headerTitle: { fontWeight: '800', fontSize: '20px', color: C.white, letterSpacing: '-0.5px' },
+  logoutBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    border: '1px solid rgba(255, 255, 255, 0.2)',
+    color: '#fff',
+    padding: '8px 16px',
+    borderRadius: '20px',
+    cursor: 'pointer',
+    fontSize: '13px',
+    fontWeight: '600',
+    transition: 'var(--transition)',
+  },
+  tabs: {
+    display: 'flex',
+    backgroundColor: '#fff',
+    borderBottom: '1px solid var(--slate-200)',
+    padding: '6px',
+    gap: '6px',
+  },
+  tab: {
+    flex: 1,
+    padding: '12px 16px',
+    border: 'none',
+    backgroundColor: 'transparent',
+    cursor: 'pointer',
+    fontSize: '14px',
+    color: 'var(--slate-500)',
+    fontWeight: '700',
+    borderRadius: 'var(--radius-md)',
+    transition: 'var(--transition)',
+  },
+  activeTab: {
+    color: '#fff',
+    backgroundColor: 'var(--primary)',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.15)',
+  },
+  content: { padding: '20px 16px', animation: 'fadeInUp 0.4s ease-out' },
+  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', letterSpacing: '-0.5px' },
   branchGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' },
   branchBtn: {
-    padding: '28px', fontSize: '16px', borderRadius: '14px',
-    border: `2px solid #ddd`, backgroundColor: C.white,
-    cursor: 'pointer', fontWeight: 'bold',
-    boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-    transition: 'all 0.2s',
+    padding: '20px',
+    fontSize: '15px',
+    borderRadius: 'var(--radius-md)',
+    border: '2px solid var(--slate-200)',
+    backgroundColor: '#fff',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: 'var(--shadow-sm)',
+    transition: 'var(--transition)',
+    color: 'var(--slate-700)',
   },
   activeBranch: {
-    borderColor: C.blue, backgroundColor: '#e8eaf6', color: C.blue,
-    boxShadow: '0 6px 20px rgba(26,35,126,0.25)',
-    transform: 'translateY(-2px)',
+    borderColor: 'var(--primary)',
+    backgroundColor: 'var(--primary-light)',
+    color: 'var(--primary)',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.12)',
+    transform: 'translateY(-1px)',
   },
   shiftCard: {
-    backgroundColor: C.white, borderRadius: '14px', padding: '16px',
-    marginBottom: '12px', cursor: 'pointer',
-    boxShadow: '0 4px 15px rgba(26,35,126,0.1)',
-    transition: 'all 0.2s',
-    border: '1px solid #e8eaf6',
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-md)',
+    padding: '16px',
+    marginBottom: '12px',
+    cursor: 'pointer',
+    boxShadow: 'var(--shadow-sm)',
+    transition: 'var(--transition)',
+    border: '1px solid var(--slate-200)',
   },
-  activeShift: { borderRight: `4px solid ${C.blue}`, boxShadow: '0 6px 20px rgba(26,35,126,0.2)' },
+  activeShift: {
+    borderColor: 'var(--primary)',
+    boxShadow: 'var(--shadow-md)',
+  },
   shiftRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  shiftName: { fontWeight: 'bold', fontSize: '17px', color: '#222' },
-  shiftStatus: { fontSize: '14px', fontWeight: 'bold' },
-  shiftDate: { color: '#888', fontSize: '14px', marginTop: '4px' },
-  profitCard: { borderRadius: '16px', padding: '28px', textAlign: 'center', marginTop: '16px', boxShadow: '0 6px 20px rgba(0,0,0,0.1)' },
-  profitLabel: { fontSize: '15px', color: '#666', marginBottom: '8px' },
-  profitAmount: { fontSize: '38px', fontWeight: 'bold' },
+  shiftName: { fontWeight: '800', fontSize: '16px', color: 'var(--slate-900)' },
+  shiftStatus: { fontSize: '13px', fontWeight: '700' },
+  shiftDate: { color: 'var(--slate-500)', fontSize: '13px', marginTop: '4px' },
+  profitCard: {
+    borderRadius: 'var(--radius-lg)',
+    padding: '24px',
+    textAlign: 'center',
+    marginTop: '16px',
+    boxShadow: 'var(--shadow-md)',
+    border: '1px solid var(--slate-200)',
+  },
+  profitLabel: { fontSize: '14px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '600' },
+  profitAmount: { fontSize: '32px', fontWeight: '800', letterSpacing: '-0.5px' },
   card: {
-    backgroundColor: C.white, borderRadius: '14px', padding: '18px',
-    marginBottom: '14px', display: 'flex', flexDirection: 'column', gap: '12px',
-    boxShadow: '0 4px 15px rgba(26,35,126,0.1)',
-    border: '1px solid #e8eaf6',
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-lg)',
+    padding: '20px',
+    marginBottom: '16px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    boxShadow: 'var(--shadow-md)',
+    border: '1px solid var(--slate-200)',
   },
   input: {
-    width: '100%', padding: '14px', fontSize: '16px',
-    borderRadius: '10px', border: '1px solid #ddd',
-    textAlign: 'right', boxSizing: 'border-box',
-    boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.08)',
+    width: '100%',
+    padding: '12px 16px',
+    fontSize: '16px',
+    borderRadius: 'var(--radius-md)',
+    border: '2px solid var(--slate-200)',
+    textAlign: 'right',
+    boxSizing: 'border-box',
+    transition: 'var(--transition)',
     outline: 'none',
   },
   addBtn: {
-    padding: '16px', backgroundColor: C.blue, color: C.white,
-    border: 'none', borderRadius: '10px', fontSize: '17px',
-    cursor: 'pointer', fontWeight: 'bold',
-    boxShadow: '0 6px 15px rgba(26,35,126,0.35)',
-    transition: 'all 0.2s',
+    padding: '14px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '16px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.2)',
+    transition: 'var(--transition)',
   },
   employeeCard: {
-    backgroundColor: C.white, borderRadius: '14px', padding: '16px',
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-md)',
+    padding: '16px',
     marginBottom: '12px',
-    boxShadow: '0 4px 12px rgba(26,35,126,0.08)',
-    border: '1px solid #e8eaf6',
+    boxShadow: 'var(--shadow-sm)',
+    border: '1px solid var(--slate-200)',
   },
-  employeeName: { fontWeight: 'bold', fontSize: '17px', color: '#222' },
-  employeeInfo: { color: '#888', fontSize: '14px', marginTop: '4px' },
+  employeeName: { fontWeight: '800', fontSize: '16px', color: 'var(--slate-900)' },
+  employeeInfo: { color: 'var(--slate-500)', fontSize: '13px', marginTop: '4px' },
   editBtn: {
-    padding: '8px 16px', backgroundColor: C.blue, color: C.white,
-    border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px',
-    boxShadow: '0 4px 10px rgba(26,35,126,0.3)',
-    transition: 'all 0.2s',
+    padding: '8px 16px',
+    backgroundColor: 'var(--primary-light)',
+    color: 'var(--primary)',
+    border: 'none',
+    borderRadius: 'var(--radius-sm)',
+    cursor: 'pointer',
+    fontSize: '13px',
+    fontWeight: '700',
+    transition: 'var(--transition)',
   },
   deleteBtn: {
-    padding: '8px 16px', backgroundColor: C.red, color: C.white,
-    border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px',
-    boxShadow: '0 4px 10px rgba(198,40,40,0.3)',
-    transition: 'all 0.2s',
+    padding: '8px 16px',
+    backgroundColor: 'var(--danger-light)',
+    color: 'var(--danger)',
+    border: 'none',
+    borderRadius: 'var(--radius-sm)',
+    cursor: 'pointer',
+    fontSize: '13px',
+    fontWeight: '700',
+    transition: 'var(--transition)',
   },
   saveEditBtn: {
-    flex: 1, padding: '12px', backgroundColor: C.blue, color: C.white,
-    border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '15px',
-    boxShadow: '0 4px 10px rgba(26,35,126,0.3)',
+    flex: 1,
+    padding: '12px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    cursor: 'pointer',
+    fontSize: '15px',
+    fontWeight: '700',
   },
   cancelBtn: {
-    flex: 1, padding: '12px', backgroundColor: '#888', color: C.white,
-    border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '15px',
+    flex: 1,
+    padding: '12px',
+    backgroundColor: 'var(--slate-200)',
+    color: 'var(--slate-700)',
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    cursor: 'pointer',
+    fontSize: '15px',
+    fontWeight: '700',
   },
   detailCard: {
-    backgroundColor: C.white, borderRadius: '14px', padding: '16px',
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-md)',
+    padding: '16px',
     marginBottom: '12px',
-    boxShadow: '0 4px 15px rgba(26,35,126,0.1)',
-    border: '1px solid #e8eaf6',
+    boxShadow: 'var(--shadow-sm)',
+    border: '1px solid var(--slate-200)',
   },
-  detailCardTitle: { fontWeight: 'bold', fontSize: '17px', color: C.blue, marginBottom: '12px' },
-  detailGrid: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
+  detailCardTitle: { fontWeight: '800', fontSize: '15px', color: 'var(--slate-800)', marginBottom: '12px' },
+  detailGrid: { display: 'flex', gap: '8px', flexWrap: 'wrap' },
   detailItem: {
-    flex: 1, minWidth: '60px', textAlign: 'center',
-    backgroundColor: '#f5f5ff', borderRadius: '10px', padding: '10px',
-    boxShadow: '0 2px 8px rgba(26,35,126,0.08)',
+    flex: 1,
+    minWidth: '60px',
+    textAlign: 'center',
+    backgroundColor: 'var(--slate-50)',
+    borderRadius: 'var(--radius-md)',
+    padding: '10px',
+    border: '1px solid var(--slate-200)',
   },
-  detailLabel: { fontSize: '12px', color: '#888', marginBottom: '6px' },
-  detailValue: { fontSize: '20px', fontWeight: 'bold', color: '#222' },
-  profitRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid #f0f0f0' },
-  profitRowLabel: { fontSize: '14px', color: '#666' },
-  profitRowValue: { fontSize: '16px', fontWeight: 'bold', color: '#222' },
-  emptyText: { textAlign: 'center', color: '#aaa', fontSize: '15px', padding: '24px' },
+  detailLabel: { fontSize: '11px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '600' },
+  detailValue: { fontSize: '18px', fontWeight: '800', color: 'var(--slate-900)' },
+  profitRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--slate-100)' },
+  profitRowLabel: { fontSize: '13px', color: 'var(--slate-600)', fontWeight: '600' },
+  profitRowValue: { fontSize: '14px', fontWeight: '700', color: 'var(--slate-900)' },
+  emptyText: { textAlign: 'center', color: 'var(--slate-400)', fontSize: '14px', padding: '24px', fontWeight: '600' },
 } 

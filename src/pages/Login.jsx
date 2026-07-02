@@ -10,48 +10,59 @@ export default function Login() {
   const { signIn } = useAuth()
   const navigate = useNavigate()
 
-async function handleLogin() {
-  setLoading(true)
-  setError('')
-  const { error } = await signIn(email, password)
-  if (error) {
-setError('البريد الإلكتروني أو كلمة السر غلط: ' + error.message)    
-console.log(error)
-  } else {
-    navigate('/shift')
+  async function handleLogin() {
+    setLoading(true)
+    setError('')
+    const { error } = await signIn(email, password)
+    if (error) {
+      setError('البريد الإلكتروني أو كلمة السر غير صحيحة')    
+      console.log(error)
+    } else {
+      navigate('/shift')
+    }
+    setLoading(false)
   }
-  setLoading(false)
-}
 
   return (
     <div style={styles.container}>
-      <div style={styles.card}>
-        <h2 style={styles.title}>تسجيل الدخول</h2>
+      <div className="glass-container" style={styles.card}>
+        <div style={styles.logoSection}>
+          <div style={styles.logoIcon}>🏢</div>
+          <h1 style={styles.appTitle}>نظام إدارة المول</h1>
+          <p style={styles.appSubtitle}>سجل الدخول لإدارة ورديتك اليومية</p>
+        </div>
 
-        <input
-          style={styles.input}
-          type="email"
-          placeholder="البريد الإلكتروني"
-          value={email}
-          onChange={e => setEmail(e.target.value)}
-        />
+        <div style={styles.inputContainer}>
+          <label style={styles.inputLabel}>البريد الإلكتروني</label>
+          <input
+            className="input-field"
+            type="email"
+            placeholder="name@example.com"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+          />
+        </div>
 
-        <input
-          style={styles.input}
-          type="password"
-          placeholder="كلمة السر"
-          value={password}
-          onChange={e => setPassword(e.target.value)}
-        />
+        <div style={styles.inputContainer}>
+          <label style={styles.inputLabel}>كلمة السر</label>
+          <input
+            className="input-field"
+            type="password"
+            placeholder="••••••••"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+          />
+        </div>
 
-        {error && <p style={styles.error}>{error}</p>}
+        {error && <div style={styles.errorContainer}>⚠️ {error}</div>}
 
         <button
-          style={styles.button}
+          className="btn btn-primary"
+          style={{ width: '100%', marginTop: '10px' }}
           onClick={handleLogin}
           disabled={loading}
         >
-          {loading ? 'جاري الدخول...' : 'دخول'}
+          {loading ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول'}
         </button>
       </div>
     </div>
@@ -64,47 +75,65 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#f5f5f5',
-    fontFamily: 'Arial',
-    direction: 'rtl'
+    background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
+    padding: '20px',
+    animation: 'fadeInUp 0.6s ease-out',
   },
   card: {
-    backgroundColor: '#fff',
-    padding: '40px',
-    borderRadius: '12px',
-    boxShadow: '0 2px 10px rgba(0,0,0,0.1)',
+    padding: '40px 32px',
+    borderRadius: 'var(--radius-lg)',
+    boxShadow: 'var(--shadow-xl), 0 0 40px rgba(79, 70, 229, 0.15)',
     width: '100%',
-    maxWidth: '380px',
+    maxWidth: '420px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '16px'
+    gap: '24px',
   },
-  title: {
+  logoSection: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
     textAlign: 'center',
-    marginBottom: '10px',
-    color: '#333'
+    marginBottom: '8px',
   },
-  input: {
-    padding: '14px',
-    fontSize: '16px',
-    borderRadius: '8px',
-    border: '1px solid #ddd',
-    outline: 'none',
-    textAlign: 'right'
+  logoIcon: {
+    fontSize: '44px',
+    marginBottom: '12px',
+    filter: 'drop-shadow(0 4px 6px rgba(0,0,0,0.15))',
+    animation: 'pulse-soft 3s infinite ease-in-out',
   },
-  button: {
-    padding: '14px',
-    fontSize: '18px',
-    backgroundColor: '#2e7d32',
-    color: '#fff',
-    border: 'none',
-    borderRadius: '8px',
-    cursor: 'pointer',
-    fontWeight: 'bold'
+  appTitle: {
+    fontSize: '24px',
+    fontWeight: '800',
+    color: 'var(--slate-900)',
+    margin: '0 0 6px 0',
   },
-  error: {
-    color: 'red',
-    textAlign: 'center',
-    fontSize: '14px'
+  appSubtitle: {
+    fontSize: '14px',
+    color: 'var(--slate-500)',
+    margin: 0,
+  },
+  inputContainer: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  inputLabel: {
+    fontSize: '14px',
+    fontWeight: '600',
+    color: 'var(--slate-800)',
+  },
+  errorContainer: {
+    backgroundColor: 'var(--danger-light)',
+    color: 'var(--danger)',
+    padding: '12px 16px',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '14px',
+    fontWeight: '600',
+    textAlign: 'right',
+    border: '1px solid #fda4af',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
   }
-} 
+}

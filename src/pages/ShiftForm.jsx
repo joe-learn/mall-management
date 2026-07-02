@@ -620,7 +620,9 @@ async function startShift() {
     if (result) {
       setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'completed', completed_at: new Date().toISOString() } : t))
       // Update wallet balance
-      const currentClosing = Number(wallets[transferWallet]?.closing) || 0
+      const currentClosing = wallets[transferWallet]?.closing !== '' && wallets[transferWallet]?.closing != null
+        ? Number(wallets[transferWallet].closing)
+        : Number(wallets[transferWallet]?.opening || 0)
       const newClosing = currentClosing - result.amount
       setWallets(prev => {
         const updated = [...prev]
@@ -645,6 +647,27 @@ async function startShift() {
     localStorage.removeItem('transferWalletIndex')
     setTransferPhone('')
     setTransferAmount('')
+  }
+
+  async function checkWalletBalance(walletIndex) {
+    const sim = sims[walletIndex]
+    if (!sim) {
+      alert('مفيش رقم شريحة — روح قسم الشرائح وسجل الرقم أول')
+      return
+    }
+    const ussdCode = '*9*13#'
+    
+    if (window.Capacitor?.isNativePlatform()) {
+      try {
+        await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex })
+        pushNotification('جاري الاستعلام عن الرصيد...', 'info')
+      } catch (err) {
+        alert('فشل الاستعلام: ' + (err.message || err))
+      }
+      return
+    }
+
+    window.open(`tel:${encodeURIComponent(ussdCode)}`, '_blank')
   }
 
   function getExpectedEndTime(startTime) {
@@ -706,12 +729,14 @@ async function startShift() {
             </div>
             <div style={styles.walletInfoBox}>
               <p style={styles.walletInfoLabel}>النهاية</p>
-              <p style={styles.walletInfoValue}>{wallet?.closing || 0}</p>
+              <p style={styles.walletInfoValue}>
+                {wallet?.closing !== '' && wallet?.closing != null ? wallet.closing : (wallet?.opening || 0)}
+              </p>
             </div>
             <div style={{ ...styles.walletInfoBox, backgroundColor: '#e8f5e9' }}>
               <p style={styles.walletInfoLabel}>الفرق</p>
               <p style={{ ...styles.walletInfoValue, color: '#2e7d32' }}>
-                {(Number(wallet?.closing) || 0) - (Number(wallet?.opening) || 0)}
+                {Number(wallet?.closing !== '' && wallet?.closing != null ? wallet.closing : (wallet?.opening || 0)) - (Number(wallet?.opening) || 0)}
               </p>
             </div>
           </div>
@@ -1105,14 +1130,20 @@ async function startShift() {
                     <div style={styles.fieldGroup}>
                       <label style={styles.label}>النهاية</label>
                       <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
-                        {wallet.closing || wallet.opening || 0}
+                        {wallet.closing !== '' && wallet.closing != null ? wallet.closing : (wallet.opening || 0)}
                       </div>
                     </div>
                   </div>
-                  <button style={{ ...styles.walletTransferBtn, backgroundColor: network?.color || C.blue }}
-                    onClick={() => handleTransfer(i)}>
-                    📞 تحويل {network ? `(${network.name})` : ''}
-                  </button>
+                  <div style={{ display: 'flex', gap: '10px', marginTop: '14px' }}>
+                    <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: network?.color || C.blue }}
+                      onClick={() => handleTransfer(i)}>
+                      📞 تحويل {network ? `(${network.name})` : ''}
+                    </button>
+                    <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#607d8b' }}
+                      onClick={() => checkWalletBalance(i)}>
+                      💰 استعلام عن الرصيد
+                    </button>
+                  </div>
                 </div>
               )
             })}
@@ -1285,71 +1316,384 @@ async function startShift() {
   )
 }
 
-const C = { blue: '#1a1aee', red: '#f67371', white: '#ffffff', bg: '#f0f2ff' }
+const C = {
+  blue: 'var(--primary)',
+  red: 'var(--danger)',
+  white: '#ffffff',
+  bg: 'var(--slate-50)',
+}
 
 const styles = {
-  container: { maxWidth: '500px', margin: '0 auto', paddingBottom: '100px', direction: 'rtl', backgroundColor: C.bg, minHeight: '100vh' },
-  center: { textAlign: 'center', marginTop: '50px', fontSize: '22px' },
-  header: { backgroundColor: C.blue, color: C.white, padding: '18px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  headerName: { fontWeight: 'bold', fontSize: '18px', margin: 0 },
-  headerBranch: { fontSize: '14px', opacity: 0.8, margin: 0 },
-  logoutBtn: { backgroundColor: 'transparent', border: `1px solid ${C.white}`, color: C.white, padding: '8px 16px', borderRadius: '20px', cursor: 'pointer', fontSize: '14px' },
-  shiftInfoBar: { backgroundColor: '#1212cc', padding: '12px 16px', display: 'flex', justifyContent: 'space-around', alignItems: 'center' },
+  container: {
+    maxWidth: '500px',
+    margin: '0 auto',
+    paddingBottom: '110px',
+    direction: 'rtl',
+    backgroundColor: 'var(--slate-50)',
+    minHeight: '100vh',
+    boxShadow: '0 0 30px rgba(0, 0, 0, 0.05)',
+  },
+  center: {
+    textAlign: 'center',
+    marginTop: '80px',
+    fontSize: '20px',
+    fontWeight: '700',
+    color: 'var(--slate-500)',
+  },
+  header: {
+    background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
+    color: C.white,
+    padding: '20px 24px',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    boxShadow: 'var(--shadow-md)',
+  },
+  headerName: { fontWeight: '800', fontSize: '18px', margin: 0, letterSpacing: '-0.5px' },
+  headerBranch: { fontSize: '13px', opacity: 0.8, margin: '2px 0 0 0', fontWeight: '500' },
+  logoutBtn: {
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    border: '1px solid rgba(255, 255, 255, 0.2)',
+    color: C.white,
+    padding: '8px 16px',
+    borderRadius: '20px',
+    cursor: 'pointer',
+    fontSize: '13px',
+    fontWeight: '600',
+    transition: 'var(--transition)',
+  },
+  shiftInfoBar: {
+    backgroundColor: 'var(--slate-800)',
+    padding: '14px 20px',
+    display: 'flex',
+    justifyContent: 'space-around',
+    alignItems: 'center',
+    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+  },
   shiftInfoItem: { textAlign: 'center' },
-  shiftInfoLabel: { color: 'rgba(255,255,255,0.7)', fontSize: '12px', margin: 0, marginBottom: '2px' },
-  shiftInfoValue: { color: C.white, fontSize: '16px', fontWeight: 'bold', margin: 0 },
-  savedBanner: { backgroundColor: '#e8f5e9', textAlign: 'center', padding: '8px', fontSize: '14px', color: '#2e7d32', fontWeight: 'bold' },
-  tabs: { display: 'flex', overflowX: 'auto', backgroundColor: C.white, borderBottom: `3px solid ${C.blue}` },
-  tab: { padding: '16px 18px', border: 'none', backgroundColor: 'transparent', cursor: 'pointer', fontSize: '15px', whiteSpace: 'nowrap', color: '#666', fontWeight: 'bold' },
-  activeTab: { color: C.white, backgroundColor: C.blue },
-  content: { padding: '16px' },
-  sectionTitle: { fontSize: '20px', fontWeight: 'bold', marginBottom: '14px', color: C.blue },
-  card: { backgroundColor: C.white, borderRadius: '14px', padding: '18px', marginBottom: '14px', boxShadow: '0 4px 15px rgba(26,26,238,0.15), 0 1px 4px rgba(26,26,238,0.08)' },
-  machineName: { fontWeight: 'bold', fontSize: '18px', margin: 0, color: C.blue },
-  row: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
+  shiftInfoLabel: { color: 'var(--slate-400)', fontSize: '11px', margin: 0, marginBottom: '4px', fontWeight: '600' },
+  shiftInfoValue: { color: C.white, fontSize: '14px', fontWeight: '800', margin: 0 },
+  savedBanner: {
+    backgroundColor: 'var(--success-light)',
+    textAlign: 'center',
+    padding: '10px',
+    fontSize: '14px',
+    color: 'var(--success-hover)',
+    fontWeight: '700',
+    borderBottom: '1.5px solid rgba(16, 185, 129, 0.2)',
+  },
+  tabs: {
+    display: 'flex',
+    overflowX: 'auto',
+    backgroundColor: '#fff',
+    borderBottom: '1px solid var(--slate-200)',
+    padding: '6px',
+    gap: '6px',
+    position: 'sticky',
+    top: 0,
+    zIndex: 100,
+    boxShadow: '0 4px 6px -1px rgba(0,0,0,0.02)',
+  },
+  tab: {
+    flex: 1,
+    padding: '12px 16px',
+    border: 'none',
+    backgroundColor: 'transparent',
+    cursor: 'pointer',
+    fontSize: '14px',
+    whiteSpace: 'nowrap',
+    color: 'var(--slate-500)',
+    fontWeight: '700',
+    borderRadius: 'var(--radius-md)',
+    transition: 'var(--transition)',
+  },
+  activeTab: {
+    color: '#fff',
+    backgroundColor: 'var(--primary)',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.15)',
+  },
+  content: { padding: '20px 16px', animation: 'fadeInUp 0.4s ease-out' },
+  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', letterSpacing: '-0.5px' },
+  card: {
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-lg)',
+    padding: '20px',
+    marginBottom: '16px',
+    boxShadow: 'var(--shadow-md)',
+    border: '1px solid var(--slate-200)',
+    transition: 'var(--transition)',
+  },
+  machineName: { fontWeight: '800', fontSize: '16px', margin: '0 0 14px 0', color: 'var(--slate-800)' },
+  row: { display: 'flex', gap: '12px', flexWrap: 'wrap' },
   fieldGroup: { flex: 1, minWidth: '80px' },
-  label: { display: 'block', fontSize: '15px', color: '#555', marginBottom: '6px', fontWeight: 'bold' },
-  // ٦. input 3D
- input3d: { 
-  width: '100%', padding: '14px', fontSize: '20px', borderRadius: '12px', border: '1px solid #c5c5f0', textAlign: 'center', outline: 'none', boxSizing: 'border-box',  backgroundColor: '#fff', boxShadow: 'inset 0 4px 8px rgba(0,0,0,0.15), 0 2px 4px rgba(255,255,255,0.9), inset 0 -2px 4px rgba(255,255,255,0.8)', fontWeight: 'bold', color: '#222',transition: 'box-shadow 0.2s'},
-  input: { width: '100%', padding: '14px', fontSize: '17px', borderRadius: '10px', border: `2px solid #e0e0ff`, textAlign: 'right', outline: 'none', boxSizing: 'border-box' },
-  addBtn: { marginTop: '14px', width: '100%', padding: '16px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '10px', fontSize: '18px', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 10px rgba(26,26,238,0.3)' },
-  editBtn: { padding: '8px 14px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' },
-  deleteBtn: { padding: '8px 14px', backgroundColor: C.red, color: C.white, border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px' },
-  saveEditBtn: { flex: 1, padding: '12px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '16px' },
-  cancelBtn: { flex: 1, padding: '12px', backgroundColor: '#888', color: C.white, border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '16px' },
-  footer: { position: 'fixed', bottom: 0, left: 0, right: 0, backgroundColor: C.white, padding: '14px 16px', display: 'flex', gap: '12px', boxShadow: '0 -4px 12px rgba(0,0,0,0.1)' },
-  saveBtn: { flex: 1, padding: '16px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 10px rgba(26,26,238,0.3)' },
-  closeBtn: { flex: 1, padding: '16px', backgroundColor: C.red, color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 4px 10px rgba(246,115,113,0.3)' },
-  startContainer: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '70vh', gap: '24px' },
-  startDate: { fontSize: '20px', color: C.blue, fontWeight: 'bold' },
-  startTime: { fontSize: '48px', color: C.blue, fontWeight: 'bold' },
-  startBtn: { padding: '22px 70px', backgroundColor: C.blue, color: C.white, border: 'none', borderRadius: '18px', fontSize: '26px', cursor: 'pointer', fontWeight: 'bold', boxShadow: '0 6px 20px rgba(26,26,238,0.4)' },
-  walletTransferBtn: { marginTop: '14px', width: '100%', padding: '16px', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
-  transferContainer: { padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' },
-  networkBadge: { borderRadius: '16px', padding: '24px 20px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 4px 15px rgba(0,0,0,0.2)' },
-  networkName: { color: C.white, fontSize: '24px', fontWeight: 'bold', margin: '8px 0' },
-  simNumber: { color: C.white, fontSize: '18px', opacity: 0.9, margin: 0 },
-  // ٣. كل بوكس لوحده
-  walletInfoBox: { flex: 1, backgroundColor: C.white, borderRadius: '12px', padding: '14px', textAlign: 'center', boxShadow: '0 4px 12px rgba(26,26,238,0.1)', border: `1px solid #e0e0ff` },
-  walletInfoLabel: { fontSize: '13px', color: '#888', marginBottom: '6px' },
-  walletInfoValue: { fontSize: '28px', fontWeight: 'bold', color: C.blue, margin: 0 },
-  transferLabel: { display: 'block', fontSize: '15px', color: '#666', marginBottom: '8px', fontWeight: 'bold' },
-  // ٤. خانات كبيرة
-  transferInputLarge: { width: '100%', padding: '20px', fontSize: '28px', borderRadius: '14px', border: '1px solid #c5c5f0', textAlign: 'center', outline: 'none', boxSizing: 'border-box', backgroundColor: '#fff', boxShadow: 'inset 0 3px 6px rgba(0,0,0,0.1), 0 2px 4px rgba(255,255,255,0.8)', fontWeight: 'bold', color: '#222' },
-  ussdBox: { backgroundColor: C.white, borderRadius: '12px', padding: '16px', textAlign: 'center' },
-  ussdLabel: { fontSize: '13px', color: '#888', marginBottom: '8px' },
-  ussdCode: { fontSize: '24px', fontWeight: 'bold', letterSpacing: '2px' },
-  // ٥. زرار التحويل واضح
-  transferBtn: { padding: '20px', backgroundColor: '#1212cc', color: C.white, border: 'none', borderRadius: '14px', fontSize: '22px', cursor: 'pointer', fontWeight: 'bold', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', boxShadow: '0 6px 15px rgba(0,176,255,0.4)' },
-  // ١. تأكيد التحويل
-  confirmBox: { backgroundColor: '#fff8e1', borderRadius: '14px', padding: '20px', border: '2px solid #ffc107' },
-  confirmYesBtn: { flex: 1, padding: '14px', backgroundColor: '#60d566', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
-  confirmNoBtn: { flex: 1, padding: '14px', backgroundColor: '#c62828', color: C.white, border: 'none', borderRadius: '10px', fontSize: '17px', cursor: 'pointer', fontWeight: 'bold' },
-  transferHint: { textAlign: 'center', color: '#888', fontSize: '14px', marginTop: '-6px' },
-  transferHistoryTitle: { fontSize: '17px', fontWeight: 'bold', color: C.blue, marginBottom: '12px' },
-  transferHistoryCard: { backgroundColor: C.white, borderRadius: '12px', padding: '16px', marginBottom: '12px', boxShadow: '0 2px 8px rgba(0,0,0,0.08)' },
-  transferHistoryRow: { fontSize: '15px', color: '#555', marginBottom: '6px' },
-  transferHistoryVal: { fontWeight: 'bold', color: '#1b1b1b' },
-  deleteTransferBtn: { backgroundColor: 'transparent', border: 'none', cursor: 'pointer', fontSize: '22px' },
+  label: { display: 'block', fontSize: '13px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '700' },
+  input3d: { 
+    width: '100%',
+    padding: '12px 14px',
+    fontSize: '18px',
+    borderRadius: 'var(--radius-md)',
+    border: '2px solid var(--slate-200)',
+    textAlign: 'center',
+    outline: 'none',
+    boxSizing: 'border-box',
+    backgroundColor: '#fff',
+    fontWeight: '700',
+    color: 'var(--slate-900)',
+    transition: 'var(--transition)',
+  },
+  input: {
+    width: '100%',
+    padding: '12px 16px',
+    fontSize: '16px',
+    borderRadius: 'var(--radius-md)',
+    border: '2px solid var(--slate-200)',
+    textAlign: 'right',
+    outline: 'none',
+    boxSizing: 'border-box',
+    transition: 'var(--transition)',
+  },
+  addBtn: {
+    marginTop: '16px',
+    width: '100%',
+    padding: '14px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '16px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.2)',
+    transition: 'var(--transition)',
+  },
+  editBtn: {
+    padding: '8px 16px',
+    backgroundColor: 'var(--primary-light)',
+    color: 'var(--primary)',
+    border: 'none',
+    borderRadius: 'var(--radius-sm)',
+    cursor: 'pointer',
+    fontSize: '13px',
+    fontWeight: '700',
+    transition: 'var(--transition)',
+  },
+  deleteBtn: {
+    padding: '8px 16px',
+    backgroundColor: 'var(--danger-light)',
+    color: 'var(--danger)',
+    border: 'none',
+    borderRadius: 'var(--radius-sm)',
+    cursor: 'pointer',
+    fontSize: '13px',
+    fontWeight: '700',
+    transition: 'var(--transition)',
+  },
+  saveEditBtn: {
+    flex: 1,
+    padding: '12px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    cursor: 'pointer',
+    fontSize: '15px',
+    fontWeight: '700',
+  },
+  cancelBtn: {
+    flex: 1,
+    padding: '12px',
+    backgroundColor: 'var(--slate-200)',
+    color: 'var(--slate-700)',
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    cursor: 'pointer',
+    fontSize: '15px',
+    fontWeight: '700',
+  },
+  footer: {
+    position: 'fixed',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    backdropFilter: 'blur(12px)',
+    padding: '16px 20px',
+    display: 'flex',
+    gap: '12px',
+    boxShadow: '0 -4px 20px rgba(0,0,0,0.06)',
+    borderTop: '1px solid var(--slate-200)',
+    maxWidth: '500px',
+    margin: '0 auto',
+    zIndex: 999,
+  },
+  saveBtn: {
+    flex: 1,
+    padding: '14px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '15px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.2)',
+  },
+  closeBtn: {
+    flex: 1,
+    padding: '14px',
+    backgroundColor: 'var(--danger)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '15px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: '0 4px 12px rgba(244, 63, 94, 0.2)',
+  },
+  startContainer: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '70vh',
+    gap: '24px',
+    padding: '0 24px',
+    animation: 'fadeInUp 0.6s ease-out',
+  },
+  startDate: { fontSize: '18px', color: 'var(--slate-500)', fontWeight: '700' },
+  startTime: { fontSize: '44px', color: 'var(--slate-900)', fontWeight: '800', letterSpacing: '-1px' },
+  startBtn: {
+    padding: '18px 60px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-lg)',
+    fontSize: '20px',
+    cursor: 'pointer',
+    fontWeight: '800',
+    boxShadow: '0 10px 25px rgba(79, 70, 229, 0.35)',
+    transition: 'var(--transition)',
+  },
+  walletTransferBtn: {
+    marginTop: '14px',
+    width: '100%',
+    padding: '14px',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '15px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    transition: 'var(--transition)',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
+  },
+  transferContainer: { padding: '20px 16px', display: 'flex', flexDirection: 'column', gap: '16px', animation: 'fadeInUp 0.4s ease-out' },
+  networkBadge: {
+    borderRadius: 'var(--radius-lg)',
+    padding: '24px 20px',
+    textAlign: 'center',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    boxShadow: 'var(--shadow-lg)',
+  },
+  networkName: { color: C.white, fontSize: '22px', fontWeight: '800', margin: '8px 0', letterSpacing: '-0.5px' },
+  simNumber: { color: C.white, fontSize: '16px', opacity: 0.9, margin: 0, fontWeight: '700' },
+  walletInfoBox: {
+    flex: 1,
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-md)',
+    padding: '12px 10px',
+    textAlign: 'center',
+    boxShadow: 'var(--shadow-sm)',
+    border: '1px solid var(--slate-200)',
+  },
+  walletInfoLabel: { fontSize: '12px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '700' },
+  walletInfoValue: { fontSize: '22px', fontWeight: '800', color: 'var(--slate-900)', margin: 0 },
+  transferLabel: { display: 'block', fontSize: '14px', color: 'var(--slate-700)', marginBottom: '8px', fontWeight: '700' },
+  transferInputLarge: {
+    width: '100%',
+    padding: '16px',
+    fontSize: '24px',
+    borderRadius: 'var(--radius-md)',
+    border: '2.5px solid var(--slate-200)',
+    textAlign: 'center',
+    outline: 'none',
+    boxSizing: 'border-box',
+    backgroundColor: '#fff',
+    fontWeight: '800',
+    color: 'var(--slate-900)',
+    transition: 'var(--transition)',
+  },
+  ussdBox: {
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-md)',
+    padding: '16px',
+    textAlign: 'center',
+    boxShadow: 'var(--shadow-sm)',
+  },
+  ussdLabel: { fontSize: '12px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '600' },
+  ussdCode: { fontSize: '20px', fontWeight: '800', letterSpacing: '2px', fontFamily: 'monospace' },
+  transferBtn: {
+    padding: '16px 20px',
+    backgroundColor: 'var(--primary)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '18px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '10px',
+    boxShadow: '0 6px 16px rgba(79, 70, 229, 0.25)',
+    transition: 'var(--transition)',
+  },
+  confirmBox: {
+    backgroundColor: 'var(--warning-light)',
+    borderRadius: 'var(--radius-lg)',
+    padding: '20px',
+    border: '2.5px solid var(--warning)',
+    boxShadow: 'var(--shadow-md)',
+  },
+  confirmYesBtn: {
+    flex: 1,
+    padding: '12px',
+    backgroundColor: 'var(--success)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '15px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: '0 4px 10px rgba(16, 185, 129, 0.2)',
+  },
+  confirmNoBtn: {
+    flex: 1,
+    padding: '12px',
+    backgroundColor: 'var(--danger)',
+    color: C.white,
+    border: 'none',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '15px',
+    cursor: 'pointer',
+    fontWeight: '700',
+    boxShadow: '0 4px 10px rgba(244, 63, 94, 0.2)',
+  },
+  transferHint: { textAlign: 'center', color: 'var(--slate-500)', fontSize: '13px', marginTop: '-6px' },
+  transferHistoryTitle: { fontSize: '15px', fontWeight: '800', color: 'var(--slate-800)', marginBottom: '14px' },
+  transferHistoryCard: {
+    backgroundColor: '#fff',
+    borderRadius: 'var(--radius-md)',
+    padding: '16px',
+    marginBottom: '10px',
+    boxShadow: 'var(--shadow-sm)',
+    border: '1px solid var(--slate-200)',
+    transition: 'var(--transition)',
+  },
+  transferHistoryRow: { fontSize: '14px', color: 'var(--slate-600)', marginBottom: '4px' },
+  transferHistoryVal: { fontWeight: '700', color: 'var(--slate-900)' },
+  deleteTransferBtn: { backgroundColor: 'transparent', border: 'none', cursor: 'pointer', fontSize: '20px', transition: 'var(--transition)' },
 }

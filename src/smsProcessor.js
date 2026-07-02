@@ -343,7 +343,9 @@ export async function processSms(sms, context) {
         // Update wallet balance
         const walletIdx = transfer.wallet_index
         if (context.wallets && walletIdx != null && walletIdx < context.wallets.length) {
-          const currentClosing = Number(context.wallets[walletIdx]?.closing) || 0
+          const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
+            ? Number(context.wallets[walletIdx].closing) 
+            : Number(context.wallets[walletIdx]?.opening || 0)
           const newClosing = currentClosing - amount
           
           await logBalanceChange({
@@ -438,7 +440,9 @@ export async function processSms(sms, context) {
       // Update wallet balance (Add amount for received)
       const walletIdx = walletSlot ?? 0
       if (context.wallets && walletIdx < context.wallets.length) {
-        const currentClosing = Number(context.wallets[walletIdx]?.closing) || 0
+        const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
+          ? Number(context.wallets[walletIdx].closing) 
+          : Number(context.wallets[walletIdx]?.opening || 0)
         const newClosing = currentClosing + amount
         
         await logBalanceChange({
@@ -475,7 +479,9 @@ export async function processSms(sms, context) {
       // SET wallet balance (do not add/subtract)
       const walletIdx = walletSlot ?? 0
       if (context.wallets && walletIdx < context.wallets.length) {
-        const currentClosing = Number(context.wallets[walletIdx]?.closing) || 0
+        const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
+          ? Number(context.wallets[walletIdx].closing) 
+          : Number(context.wallets[walletIdx]?.opening || 0)
 
         await logBalanceChange({
           shiftId,
@@ -551,7 +557,9 @@ export async function manualConfirmTransfer({ transferId, shiftId, simNumber, wa
 
   // Update wallet balance
   if (wallets && walletIndex != null && walletIndex < wallets.length) {
-    const currentClosing = Number(wallets[walletIndex]?.closing) || 0
+    const currentClosing = wallets[walletIndex]?.closing !== '' && wallets[walletIndex]?.closing != null 
+      ? Number(wallets[walletIndex].closing) 
+      : Number(wallets[walletIndex]?.opening || 0)
     const delta = -transfer.amount // outgoing transfer
     const newClosing = currentClosing + delta
 
