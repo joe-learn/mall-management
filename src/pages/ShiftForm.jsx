@@ -465,7 +465,7 @@ async function startShift() {
             opening: Number(machine.opening) || 0, 
             additions: Number(machine.additions) || 0, 
             collections: Number(machine.collections) || 0, 
-            closing: (Number(machine.opening) || 0) + (Number(machine.additions) || 0) - (Number(machine.collections) || 0), 
+            closing: Number(machine.closing) || 0, 
             shift_id: shift.id 
           },
           { onConflict: 'shift_id,machine_name' }
@@ -1032,22 +1032,16 @@ async function startShift() {
               <div key={i} style={styles.card}>
                 <p style={styles.machineName}>{machine.machine_name}</p>
                 <div style={styles.row}>
-             {['opening', 'additions', 'collections'].map(field => (
+             {['opening', 'additions', 'collections', 'closing'].map(field => (
                     <div key={field} style={styles.fieldGroup}>
                       <label style={styles.label}>
-                        {field === 'opening' ? 'البداية' : field === 'additions' ? 'إضافة' : 'تحصيل'}
+                        {field === 'opening' ? 'البداية' : field === 'additions' ? 'إضافة' : field === 'collections' ? 'تحصيل' : 'النهاية'}
                       </label>
                       {/* ٦. input 3D */}
                       <input style={styles.input3d} type="number" value={machine[field]}
                         onChange={e => updateFawry(i, field, e.target.value)} />
                     </div>
                   ))}
-                  <div style={styles.fieldGroup}>
-                    <label style={styles.label}>النهاية</label>
-                    <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
-                      {(Number(machine.opening || 0) + Number(machine.additions || 0) - Number(machine.collections || 0))}
-                    </div>
-                  </div>
                 </div>
               </div>
             ))}
