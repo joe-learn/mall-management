@@ -1,8 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Mall Management</string>
-    <string name="title_activity_main">Mall Management</string>
-    <string name="package_name">com.mall.management</string>
-    <string name="custom_url_scheme">com.mall.management</string>
+    <string name="app_name">Kashef Pay</string>
+    <string name="title_activity_main">Kashef Pay</string>
+    <string name="package_name">com.kashef.pay</string>
+    <string name="custom_url_scheme">com.kashef.pay</string>
     <string name="accessibility_service_description">خدمة لتسهيل عمليات التحويل</string>
 </resources>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import kashefLogo from '../assets/kashef.jpeg'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -15,7 +16,7 @@ export default function Login() {
     setError('')
     const { error } = await signIn(email, password)
     if (error) {
-      setError('البريد الإلكتروني أو كلمة السر غير صحيحة')    
+      setError('البريد الإلكتروني أو كلمة السر غير صحيحة')
       console.log(error)
     } else {
       navigate('/shift')
@@ -27,8 +28,10 @@ export default function Login() {
     <div style={styles.container}>
       <div className="glass-container" style={styles.card}>
         <div style={styles.logoSection}>
-          <div style={styles.logoIcon}>🏢</div>
-          <h1 style={styles.appTitle}>نظام إدارة المول</h1>
+          <div style={styles.logoContainer}>
+            <img style={styles.logoImg} src={kashefLogo} alt="Kashef Pay Logo" />
+          </div>
+          <h1 style={styles.appTitle}>كاشف باي</h1>
           <p style={styles.appSubtitle}>سجل الدخول لإدارة ورديتك اليومية</p>
         </div>
 
@@ -75,19 +78,21 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
+    background: 'linear-gradient(135deg, var(--slate-950) 0%, #111029 100%)',
     padding: '20px',
     animation: 'fadeInUp 0.6s ease-out',
   },
   card: {
     padding: '40px 32px',
-    borderRadius: 'var(--radius-lg)',
-    boxShadow: 'var(--shadow-xl), 0 0 40px rgba(79, 70, 229, 0.15)',
+    borderRadius: 'var(--radius-xl)',
+    boxShadow: '0 20px 40px rgba(0, 0, 0, 0.4), 0 0 50px rgba(79, 70, 229, 0.15)',
     width: '100%',
     maxWidth: '420px',
     display: 'flex',
     flexDirection: 'column',
     gap: '24px',
+    background: 'rgba(255, 255, 255, 0.98)',
+    border: '1px solid rgba(255, 255, 255, 0.8)',
   },
   logoSection: {
     display: 'flex',
@@ -96,22 +101,40 @@ const styles = {
     textAlign: 'center',
     marginBottom: '8px',
   },
-  logoIcon: {
-    fontSize: '44px',
-    marginBottom: '12px',
-    filter: 'drop-shadow(0 4px 6px rgba(0,0,0,0.15))',
+  logoContainer: {
+    width: '225px',
+    height: '225px',
+    borderRadius: '50%',
+    overflow: 'hidden',
+    marginBottom: '16px',
+    boxShadow: '0 8px 30px rgba(79, 70, 229, 0.3)',
+    border: '4px solid #ffffff',
+    background: '#ffffff',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     animation: 'pulse-soft 3s infinite ease-in-out',
   },
+  logoImg: {
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+  },
   appTitle: {
-    fontSize: '24px',
+    fontSize: '28px',
     fontWeight: '800',
     color: 'var(--slate-900)',
     margin: '0 0 6px 0',
+    letterSpacing: '-0.5px',
+    background: 'linear-gradient(135deg, #312e81 0%, #4f46e5 100%)',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
   },
   appSubtitle: {
     fontSize: '14px',
     color: 'var(--slate-500)',
     margin: 0,
+    fontWeight: '500',
   },
   inputContainer: {
     display: 'flex',
@@ -121,7 +144,7 @@ const styles = {
   inputLabel: {
     fontSize: '14px',
     fontWeight: '600',
-    color: 'var(--slate-800)',
+    color: 'var(--slate-700)',
   },
   errorContainer: {
     backgroundColor: 'var(--danger-light)',

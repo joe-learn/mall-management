@@ -30,6 +30,16 @@ function extractAmount(body) {
   return amount > 0 ? amount : null
 }
 
+// --- Extract service fee from SMS body ---
+function extractServiceFee(body) {
+  const normalized = normalizeDigits(body)
+  const pattern = /(?:مصاريف الخدمة|رسوم الخدمة)\s*([0-9]+(?:[.,][0-9]+)?)/i
+  const match = normalized.match(pattern)
+  if (!match) return 0
+  const raw = match[1].replace(',', '.')
+  return parseFloat(raw) || 0
+}
+
 // --- Extract phone number from SMS body ---
 function extractPhone(body) {
   const normalized = normalizeDigits(body)
@@ -177,7 +187,16 @@ async function matchTransfer({ shiftId, simNumber, amount, phoneHint, transactio
     // Amount must match exactly
     if (Math.abs(t.amount - amount) > 0.01) continue
 
-    score += 10 // amount matched
+    // Phone must match exactly (strict validation required)
+    if (!phoneHint || !t.to_number) continue
+    const normalizedTo = normalizeDigits(t.to_number).replace(/\s/g, '')
+    const normalizedHint = phoneHint.replace(/\s/g, '')
+    
+    if (normalizedTo !== normalizedHint && !normalizedTo.endsWith(normalizedHint) && !normalizedHint.endsWith(normalizedTo)) {
+      continue // Phone mismatch, do not approve
+    }
+
+    score += 20 // base score for required match
 
     // Wallet match bonus
     if (walletIndex != null && t.wallet_index === walletIndex) {
@@ -191,14 +210,6 @@ async function matchTransfer({ shiftId, simNumber, amount, phoneHint, transactio
       score += 2 // wider window, lower confidence
     } else {
       continue // too old, skip
-    }
-
-    // Phone match
-    if (phoneHint && t.to_number) {
-      const normalizedTo = normalizeDigits(t.to_number).replace(/\s/g, '')
-      if (normalizedTo === phoneHint || normalizedTo.endsWith(phoneHint) || phoneHint.endsWith(normalizedTo)) {
-        score += 8
-      }
     }
 
     // Transaction ref match
@@ -260,6 +271,7 @@ export async function processSms(sms, context) {
   const simNumber = sms.simNumber || sims?.[walletSlot] || ''
   const category = classifySms(body)
   const amount = extractAmount(body)
+  const serviceFee = extractServiceFee(body)
   const phoneHint = extractPhone(body)
   const transactionRef = extractTransactionRef(body)
   const network = detectNetwork(sender)
@@ -271,6 +283,7 @@ export async function processSms(sms, context) {
       shift_id: shiftId,
       wallet_index: walletSlot ?? 0,
       amount: amount || 0,
+      service_fee: serviceFee,
       type: category === 'transfer_sent' ? 'sent' : category === 'transfer_received' ? 'received' : category,
       sender,
       body,
@@ -330,6 +343,7 @@ export async function processSms(sms, context) {
           .update({
             status: 'completed',
             sms_id: smsRecord.id,
+            service_fee: serviceFee,
             completed_at: new Date().toISOString(),
           })
           .eq('id', transfer.id)
@@ -346,13 +360,13 @@ export async function processSms(sms, context) {
           const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
             ? Number(context.wallets[walletIdx].closing) 
             : Number(context.wallets[walletIdx]?.opening || 0)
-          const newClosing = currentClosing - amount
+          const newClosing = currentClosing - amount - serviceFee
           
           await logBalanceChange({
             shiftId,
             simNumber,
             changeType: category,
-            amount,
+            amount: amount + serviceFee,
             balanceBefore: currentClosing,
             balanceAfter: newClosing,
             smsId: smsRecord.id,
@@ -368,7 +382,7 @@ export async function processSms(sms, context) {
           smsId: smsRecord.id,
           transferId: transfer.id,
           simNumber,
-          description: `Transfer ${transfer.id} confirmed — ${amount} EGP`,
+          description: `Transfer ${transfer.id} confirmed — ${amount} EGP (Fee: ${serviceFee} EGP)`,
         })
 
         // Notify UI to refresh transfers
@@ -560,14 +574,15 @@ export async function manualConfirmTransfer({ transferId, shiftId, simNumber, wa
     const currentClosing = wallets[walletIndex]?.closing !== '' && wallets[walletIndex]?.closing != null 
       ? Number(wallets[walletIndex].closing) 
       : Number(wallets[walletIndex]?.opening || 0)
-    const delta = -transfer.amount // outgoing transfer
+    const serviceFee = transfer.service_fee || 0
+    const delta = -(transfer.amount + serviceFee) // outgoing transfer
     const newClosing = currentClosing + delta
 
     await logBalanceChange({
       shiftId,
       simNumber,
       changeType: 'transfer_sent',
-      amount: transfer.amount,
+      amount: transfer.amount + serviceFee,
       balanceBefore: currentClosing,
       balanceAfter: newClosing,
       transferId,
@@ -578,7 +593,7 @@ export async function manualConfirmTransfer({ transferId, shiftId, simNumber, wa
     eventType: 'transfer_matched',
     transferId,
     simNumber,
-    description: `Transfer manually confirmed — ${transfer.amount} EGP`,
+    description: `Transfer manually confirmed — ${transfer.amount} EGP (Fee: ${transfer.service_fee || 0} EGP)`,
   })
 
   return transfer

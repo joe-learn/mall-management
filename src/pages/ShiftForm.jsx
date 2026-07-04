@@ -71,6 +71,11 @@ export default function ShiftForm() {
       }
       return [...prev, { id, message, type }]
     })
+
+    // Auto-dismiss after 3 seconds (3000ms)
+    setTimeout(() => {
+      dismissNotification(id)
+    }, 3000)
   }
   function dismissNotification(tag) {
     setNotifications(prev => prev.filter(n => n.id !== tag))
@@ -145,6 +150,23 @@ export default function ShiftForm() {
       // Cashback, unknown, and promotional messages are silently saved to DB without notification
     }
   }, [shift?.id, profile?.id, sims, wallets, transferWallet, cashCommission, commissionRate])
+
+  // Developer testing helper to simulate incoming SMS messages from the console
+  useEffect(() => {
+    window.simulateSms = (body, sender = 'VodafoneCash', slot = 0) => {
+      console.log('Simulating SMS receipt:', { body, sender, slot })
+      handleSmsReceived({
+        sender,
+        body,
+        walletSlot: slot,
+        simNumber: sims[slot] || '01027332347',
+        shiftId: shift?.id
+      })
+    }
+    return () => {
+      delete window.simulateSms
+    }
+  }, [handleSmsReceived, sims, shift?.id])
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform()) return
@@ -893,6 +915,9 @@ async function startShift() {
                             </div>
                             <p style={styles.transferHistoryRow}>{isSent ? 'إلى' : 'من'}: <span style={styles.transferHistoryVal}>{isSent ? t.to_number : t.from_number}</span></p>
                             <p style={styles.transferHistoryRow}>المبلغ: <span style={{ ...styles.transferHistoryVal, color: isSent ? '#c62828' : '#2e7d32' }}>{isSent ? '-' : '+'}{t.amount} جنيه</span></p>
+                            {t.service_fee > 0 && (
+                              <p style={styles.transferHistoryRow}>رسوم الخدمة: <span style={{ ...styles.transferHistoryVal, color: '#c62828' }}>{t.service_fee} جنيه</span></p>
+                            )}
                             <p style={styles.transferHistoryRow}>الوقت: <span style={styles.transferHistoryVal}>
                               {new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
                             </span></p>
