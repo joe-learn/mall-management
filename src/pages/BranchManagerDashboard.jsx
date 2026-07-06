@@ -214,22 +214,45 @@ export default function BranchManagerDashboard() {
               <h3 style={styles.sectionTitle}>Instapay</h3>
               {instapay.length === 0 && <p style={{ textAlign: 'center', color: '#aaa', padding: '20px' }}>مفيش عمليات</p>}
               {instapay.length > 0 && (
-                <div style={{ ...styles.detailCard, backgroundColor: '#e8f5e9', border: `2px solid ${C.green}`, marginBottom: '16px' }}>
+                <div style={{ ...styles.detailCard, backgroundColor: '#e8eaf6', border: `2px solid ${C.blue}`, marginBottom: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <p style={{ color: '#666' }}>إجمالي الاستقبال</p>
                     <p style={{ fontWeight: 'bold', color: C.green, fontSize: '20px' }}>
-                      {instapay.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {instapay.filter(t => t.type !== 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
                     </p>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
+                    <p style={{ color: '#666' }}>إجمالي الإرسال</p>
+                    <p style={{ fontWeight: 'bold', color: C.red, fontSize: '20px' }}>
+                      {instapay.filter(t => t.type === 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', borderTop: '1px solid #ccc', paddingTop: '8px' }}>
+                    <p style={{ color: '#666', fontWeight: 'bold' }}>الصافي</p>
+                    {(() => {
+                      const net = instapay.reduce((s, t) => s + (t.type === 'out' ? -Number(t.amount) : Number(t.amount)), 0);
+                      return (
+                        <p style={{ fontWeight: 'bold', color: net >= 0 ? C.green : C.red, fontSize: '20px' }}>
+                          {net.toLocaleString('ar-EG')} جنيه
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
-              {instapay.map((t, i) => (
-                <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${C.green}` }}>
-                  <p style={{ fontWeight: 'bold', color: C.green, fontSize: '16px' }}>{Number(t.amount).toLocaleString('ar-EG')} جنيه</p>
-                  {t.sender_name && <p style={{ color: '#555', fontSize: '13px' }}>من: {t.sender_name}</p>}
-                  {t.phone && <p style={{ color: '#555', fontSize: '13px' }}>رقم: {t.phone}</p>}
-                </div>
-              ))}
+              {instapay.map((t, i) => {
+                const isOut = t.type === 'out';
+                return (
+                  <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${isOut ? C.red : C.green}` }}>
+                    <p style={{ fontWeight: 'bold', color: isOut ? C.red : C.green, fontSize: '16px' }}>
+                      {isOut ? '⬆️ إرسال' : '⬇️ استقبال'} — {Number(t.amount).toLocaleString('ar-EG')} جنيه
+                    </p>
+                    {t.sender_name && <p style={{ color: '#555', fontSize: '13px' }}>{isOut ? 'إلى:' : 'من:'} {t.sender_name}</p>}
+                    {t.phone && <p style={{ color: '#555', fontSize: '13px' }}>رقم: {t.phone}</p>}
+                    {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '13px' }}>💵 عمولة كاش: {t.commission} جنيه</p>}
+                  </div>
+                );
+              })}
             </div>
           )}
 

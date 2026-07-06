@@ -57,6 +57,9 @@ export default function ShiftForm() {
   const [instapayTransactions, setInstapayTransactions] = useState([])
   const [newInstapay, setNewInstapay] = useState({ sender_name: '', amount: '', note: '', phone: '' })
   const [editingInstapay, setEditingInstapay] = useState(null)
+  const [instapayType, setInstapayType] = useState('in') // 'in' for receive, 'out' for send
+  const [addCommissionToDrawer, setAddCommissionToDrawer] = useState(false)
+  const [instapayCommission, setInstapayCommission] = useState('5')
   const [sims, setSims] = useState(['', '', '', '', ''])
   const [lastSaved, setLastSaved] = useState(null)
   const [isDefaultDialer, setIsDefaultDialer] = useState(null)
@@ -426,14 +429,36 @@ async function startShift() {
 
   async function addInstapayTransaction() {
     if (!newInstapay.amount) return
+    const isOut = instapayType === 'out'
+    const commissionVal = (!isOut && addCommissionToDrawer) ? (Number(instapayCommission) || 0) : 0
+
     const { data } = await supabase.from('instapay_transactions')
       .insert({
         shift_id: shift.id, employee_id: profile.id,
         sender_name: newInstapay.sender_name, amount: Number(newInstapay.amount),
         note: newInstapay.note, phone: newInstapay.phone,
+        type: instapayType,
+        commission: commissionVal
       }).select().single()
+
     setInstapayTransactions([data, ...instapayTransactions])
+
+    if (!isOut && addCommissionToDrawer && commissionVal > 0) {
+      const { data: mData } = await supabase.from('drawer_movements').insert({
+        shift_id: shift.id,
+        type: 'in',
+        amount: commissionVal,
+        description: `عمولة كاش إنستايباي على استقبال ${newInstapay.amount} ج.م`
+      }).select().single()
+      if (mData) {
+        setMovements(prev => [...prev, mData])
+        pushNotification(`💵 تم تسجيل عمولة ${commissionVal} جنيه في الدرج`, 'info')
+      }
+    }
+
     setNewInstapay({ sender_name: '', amount: '', note: '', phone: '' })
+    setAddCommissionToDrawer(false)
+    setInstapayCommission('5')
   }
 
   async function deleteInstapayTransaction(id) {
@@ -444,7 +469,14 @@ async function startShift() {
 
   async function saveEditInstapay() {
     const { data } = await supabase.from('instapay_transactions')
-      .update({ sender_name: editingInstapay.sender_name, amount: editingInstapay.amount, note: editingInstapay.note })
+      .update({
+        sender_name: editingInstapay.sender_name,
+        amount: Number(editingInstapay.amount),
+        note: editingInstapay.note,
+        phone: editingInstapay.phone,
+        type: editingInstapay.type,
+        commission: Number(editingInstapay.commission) || 0
+      })
       .eq('id', editingInstapay.id).select().single()
     setInstapayTransactions(instapayTransactions.map(t => t.id === data.id ? data : t))
     setEditingInstapay(null)
@@ -474,14 +506,14 @@ async function startShift() {
       supabase.from('drawer').upsert({ 
         shift_id: shift.id, 
         opening: Number(drawerOpening) || 0, 
-        closing: (Number(drawerOpening) || 0) + movements.reduce((sum, m) => sum + (m.type === 'in' ? Number(m.amount || 0) : -Number(m.amount || 0)), 0)
+        closing: Number(drawerClosing) || 0
       }, { onConflict: 'shift_id' }),
       ...wallets.map(wallet =>
         supabase.from('wallets').upsert({ wallet_name: wallet.wallet_name, opening: Number(wallet.opening) || 0, closing: Number(wallet.closing) || 0, shift_id: shift.id }, { onConflict: 'shift_id,wallet_name' })
       ),
       supabase.from('instagram').upsert({ 
         opening: Number(instagram.opening) || 0, 
-        closing: (Number(instagram.opening) || 0) + instapayTransactions.reduce((sum, t) => sum + Number(t.amount || 0), 0), 
+        closing: (Number(instagram.opening) || 0) + instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0), 
         shift_id: shift.id 
       }, { onConflict: 'shift_id' }),
       ...sims.map((sim, i) =>
@@ -584,6 +616,10 @@ async function startShift() {
     setPendingTransfer({ ...saved, network })
     localStorage.setItem('pendingTransfer', JSON.stringify(saved))
     localStorage.setItem('transferWalletIndex', transferWallet)
+    
+    // Clear recipient number and transfer amount fields immediately so user can input next transfer
+    setTransferPhone('')
+    setTransferAmount('')
 
     // 2. Execute USSD
     const normalizedPhone = normalizePhone(transferPhone)
@@ -1059,9 +1095,7 @@ async function startShift() {
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
-                  <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
-                    {(Number(drawerOpening || 0) + movements.reduce((sum, m) => sum + (m.type === 'in' ? Number(m.amount || 0) : -Number(m.amount || 0)), 0))}
-                  </div>
+                  <input style={styles.input3d} type="number" value={drawerClosing} onChange={e => setDrawerClosing(e.target.value)} />
                 </div>
               </div>
             </div>
@@ -1183,14 +1217,60 @@ async function startShift() {
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
                   <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
-                    {(Number(instagram.opening || 0) + instapayTransactions.reduce((sum, t) => sum + Number(t.amount || 0), 0))}
+                    {(Number(instagram.opening || 0) + instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0))}
                   </div>
                 </div>
               </div>
             </div>
 
-            <h3 style={{ ...styles.sectionTitle, marginTop: '8px' }}>تسجيل عملية استقبال</h3>
+            <h3 style={{ ...styles.sectionTitle, marginTop: '8px' }}>
+              {instapayType === 'out' ? 'تسجيل عملية إرسال' : 'تسجيل عملية استقبال'}
+            </h3>
             <div style={styles.card}>
+              <div style={{ display: 'flex', gap: '10px', marginBottom: '15px' }}>
+                <button
+                  type="button"
+                  style={{
+                    flex: 1,
+                    padding: '10px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    fontWeight: 'bold',
+                    fontSize: '15px',
+                    cursor: 'pointer',
+                    backgroundColor: instapayType === 'in' ? C.green : '#e0e0e0',
+                    color: instapayType === 'in' ? '#000' : '#555',
+                    boxShadow: instapayType === 'in' ? '0 4px 10px rgba(76, 175, 80, 0.3)' : 'none',
+                    transition: 'all 0.2s'
+                  }}
+                  onClick={() => setInstapayType('in')}
+                >
+                  ⬇️ استقبال أموال
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    flex: 1,
+                    padding: '10px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    fontWeight: 'bold',
+                    fontSize: '15px',
+                    cursor: 'pointer',
+                    backgroundColor: instapayType === 'out' ? C.red : '#e0e0e0',
+                    color: instapayType === 'out' ? '#fff' : '#555',
+                    boxShadow: instapayType === 'out' ? '0 4px 10px rgba(198, 40, 40, 0.3)' : 'none',
+                    transition: 'all 0.2s'
+                  }}
+                  onClick={() => {
+                    setInstapayType('out');
+                    setAddCommissionToDrawer(false);
+                  }}
+                >
+                  ⬆️ إرسال أموال
+                </button>
+              </div>
+
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>المبلغ</label>
@@ -1198,13 +1278,39 @@ async function startShift() {
                     value={newInstapay.amount} onChange={e => setNewInstapay({ ...newInstapay, amount: e.target.value })} />
                 </div>
                 <div style={{ flex: 2 }}>
-                  <label style={styles.label}>اسم المرسل</label>
-                  <input style={styles.input3d} type="text" placeholder="اسم العميل"
+                  <label style={styles.label}>{instapayType === 'out' ? 'اسم المستلم' : 'اسم المرسل'}</label>
+                  <input style={styles.input3d} type="text" placeholder={instapayType === 'out' ? 'اسم المستلم' : 'اسم العميل'}
                     value={newInstapay.sender_name} onChange={e => setNewInstapay({ ...newInstapay, sender_name: e.target.value })} />
                 </div>
               </div>
-              <input style={{ ...styles.input3d, marginTop: '10px' }} type="tel" placeholder="رقم العميل"
+              <input style={{ ...styles.input3d, marginTop: '10px' }} type="tel" placeholder={instapayType === 'out' ? 'رقم المستلم' : 'رقم العميل'}
                 value={newInstapay.phone} onChange={e => setNewInstapay({ ...newInstapay, phone: e.target.value })} />
+              
+              {instapayType === 'in' && (
+                <div style={{ marginTop: '12px', padding: '10px', backgroundColor: '#f9f9f9', borderRadius: '8px', border: '1px dashed #ccc' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '14px', color: '#333' }}>
+                    <input
+                      type="checkbox"
+                      checked={addCommissionToDrawer}
+                      onChange={e => setAddCommissionToDrawer(e.target.checked)}
+                      style={{ width: '18px', height: '18px' }}
+                    />
+                    <span>استلام عمولة كاش للدرج</span>
+                  </label>
+                  {addCommissionToDrawer && (
+                    <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <label style={{ fontSize: '13px', color: '#666' }}>قيمة العمولة (جنيه):</label>
+                      <input
+                        type="number"
+                        style={{ ...styles.input3d, width: '80px', minHeight: '34px', padding: '4px 8px', margin: 0 }}
+                        value={instapayCommission}
+                        onChange={e => setInstapayCommission(e.target.value)}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <input style={{ ...styles.input3d, marginTop: '10px' }} placeholder="ملاحظة (اختياري)"
                 value={newInstapay.note} onChange={e => setNewInstapay({ ...newInstapay, note: e.target.value })} />
               <button style={styles.addBtn} onClick={addInstapayTransaction}>إضافة عملية</button>
@@ -1214,9 +1320,26 @@ async function startShift() {
               <div style={{ ...styles.card, backgroundColor: '#e8eaf6', border: `2px solid ${C.blue}` }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <p style={{ color: '#666', fontSize: '15px' }}>إجمالي الاستقبال</p>
-                  <p style={{ fontSize: '26px', fontWeight: 'bold', color: C.blue }}>
-                    {instapayTransactions.reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                  <p style={{ fontSize: '26px', fontWeight: 'bold', color: C.green }}>
+                    {instapayTransactions.filter(t => t.type !== 'out').reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
                   </p>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
+                  <p style={{ color: '#666', fontSize: '15px' }}>إجمالي الإرسال</p>
+                  <p style={{ fontSize: '26px', fontWeight: 'bold', color: C.red }}>
+                    {instapayTransactions.filter(t => t.type === 'out').reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                  </p>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', borderTop: '1px solid #ccc', paddingTop: '10px' }}>
+                  <p style={{ color: '#666', fontSize: '15px', fontWeight: 'bold' }}>الصافي</p>
+                  {(() => {
+                    const net = instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount) : Number(t.amount)), 0);
+                    return (
+                      <p style={{ fontSize: '26px', fontWeight: 'bold', color: net >= 0 ? C.green : C.red }}>
+                        {net.toLocaleString('ar-EG')} جنيه
+                      </p>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -1225,6 +1348,13 @@ async function startShift() {
               <div key={t.id}>
                 {editingInstapay?.id === t.id ? (
                   <div style={styles.card}>
+                    <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+                      <select style={{ ...styles.input3d, flex: 1 }} value={editingInstapay.type || 'in'}
+                        onChange={e => setEditingInstapay({ ...editingInstapay, type: e.target.value })}>
+                        <option value="in">استقبال</option>
+                        <option value="out">إرسال</option>
+                      </select>
+                    </div>
                     <div style={styles.row}>
                       <div style={styles.fieldGroup}>
                         <label style={styles.label}>المبلغ</label>
@@ -1232,10 +1362,24 @@ async function startShift() {
                           onChange={e => setEditingInstapay({ ...editingInstapay, amount: e.target.value })} />
                       </div>
                       <div style={{ flex: 2 }}>
-                        <label style={styles.label}>اسم المرسل</label>
+                        <label style={styles.label}>{editingInstapay.type === 'out' ? 'اسم المستلم' : 'اسم المرسل'}</label>
                         <input style={styles.input3d} value={editingInstapay.sender_name}
                           onChange={e => setEditingInstapay({ ...editingInstapay, sender_name: e.target.value })} />
                       </div>
+                    </div>
+                    <div style={styles.row}>
+                      <div style={{ flex: 1 }}>
+                        <label style={styles.label}>الرقم</label>
+                        <input style={styles.input3d} type="tel" value={editingInstapay.phone || ''}
+                          onChange={e => setEditingInstapay({ ...editingInstapay, phone: e.target.value })} />
+                      </div>
+                      {editingInstapay.type !== 'out' && (
+                        <div style={{ flex: 1 }}>
+                          <label style={styles.label}>العمولة</label>
+                          <input style={styles.input3d} type="number" value={editingInstapay.commission || 0}
+                            onChange={e => setEditingInstapay({ ...editingInstapay, commission: e.target.value })} />
+                        </div>
+                      )}
                     </div>
                     <input style={{ ...styles.input3d, marginTop: '10px' }} value={editingInstapay.note || ''}
                       onChange={e => setEditingInstapay({ ...editingInstapay, note: e.target.value })} />
@@ -1245,11 +1389,20 @@ async function startShift() {
                     </div>
                   </div>
                 ) : (
-                  <div style={{ ...styles.card, borderRight: `4px solid ${C.blue}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ 
+                    ...styles.card, 
+                    borderRight: `4px solid ${t.type === 'out' ? C.red : C.green}`, 
+                    display: 'flex', 
+                    justifyContent: 'space-between', 
+                    alignItems: 'center' 
+                  }}>
                     <div>
-                      <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '20px' }}>{Number(t.amount).toLocaleString('ar-EG')} جنيه</p>
-                      {t.sender_name && <p style={{ color: '#555', fontSize: '15px' }}>من: {t.sender_name}</p>}
+                      <p style={{ fontWeight: 'bold', color: t.type === 'out' ? C.red : C.green, fontSize: '20px' }}>
+                        {t.type === 'out' ? '⬆️ إرسال' : '⬇️ استقبال'} — {Number(t.amount).toLocaleString('ar-EG')} جنيه
+                      </p>
+                      {t.sender_name && <p style={{ color: '#555', fontSize: '15px' }}>{t.type === 'out' ? 'إلى:' : 'من:'} {t.sender_name}</p>}
                       {t.phone && <p style={{ color: '#555', fontSize: '15px' }}>رقم: {t.phone}</p>}
+                      {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '14px' }}>💵 عمولة كاش: {t.commission} جنيه</p>}
                       {t.note && <p style={{ color: '#888', fontSize: '14px' }}>{t.note}</p>}
                       <p style={{ color: '#aaa', fontSize: '13px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</p>
                     </div>
