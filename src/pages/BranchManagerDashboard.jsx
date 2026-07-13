@@ -70,7 +70,10 @@ export default function BranchManagerDashboard() {
     setProfit(totalOut - totalIn)
     setShiftDetails({
       shift,
-      fawry: fawryData.data || [],
+      fawry: (fawryData.data || []).sort((a, b) => {
+        const order = ['فوري رئيسي', 'فوري هواء', 'كاش اوت', 'ممكن 1', 'ممكن 2']
+        return order.indexOf(a.machine_name) - order.indexOf(b.machine_name)
+      }),
       drawer: drawerData.data,
       wallets: walletsData.data || [],
       movements: movementsData.data || [],

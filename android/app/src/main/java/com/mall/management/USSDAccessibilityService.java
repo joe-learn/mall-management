@@ -35,8 +35,28 @@ public class USSDAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
 
+        // Extract text and broadcast
+        StringBuilder sb = new StringBuilder();
+        extractText(root, sb);
+        String text = sb.toString().trim();
+        if (text.length() > 0) {
+            android.content.Intent intent = new android.content.Intent("com.mall.management.USSD_RESPONSE");
+            intent.putExtra("response", text);
+            sendBroadcast(intent);
+        }
+
         clickConfirmButtons(root);
         root.recycle();
+    }
+
+    private void extractText(AccessibilityNodeInfo node, StringBuilder sb) {
+        if (node == null) return;
+        if (node.getText() != null) {
+            sb.append(node.getText()).append("\n");
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            extractText(node.getChild(i), sb);
+        }
     }
 
     private void clickConfirmButtons(AccessibilityNodeInfo root) {

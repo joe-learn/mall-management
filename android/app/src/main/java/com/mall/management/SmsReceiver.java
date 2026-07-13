@@ -62,12 +62,15 @@ public class SmsReceiver extends BroadcastReceiver {
         // Basic filter: only forward SMS that might be wallet-related
         if (!isWalletSms(sender, body)) return;
 
+        // SECURITY: Check if sender is a trusted carrier ID (not a personal phone number)
+        boolean trusted = isTrustedSender(sender);
+
         int walletSlot = resolveWalletSlot(context, subscriptionId);
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String shiftId = prefs.getString("active_shift_id", "");
         String simNumber = prefs.getString("sim_slot_" + walletSlot, "");
 
-        Log.d(TAG, "Wallet SMS from " + sender + " slot=" + walletSlot + " sim=" + simNumber);
+        Log.d(TAG, "Wallet SMS from " + sender + " trusted=" + trusted + " slot=" + walletSlot + " sim=" + simNumber);
 
         // Broadcast raw data to PhonePlugin — no parsing here
         Intent local = new Intent(ACTION_SMS_RECEIVED);
@@ -77,10 +80,11 @@ public class SmsReceiver extends BroadcastReceiver {
         local.putExtra("walletSlot", walletSlot);
         local.putExtra("shiftId", shiftId);
         local.putExtra("simNumber", simNumber);
+        local.putExtra("trusted", trusted);
         context.sendBroadcast(local);
 
         // Queue for drain in case app is backgrounded
-        queuePendingEvent(context, sender, body, walletSlot, shiftId, simNumber);
+        queuePendingEvent(context, sender, body, walletSlot, shiftId, simNumber, trusted);
     }
 
     /**
@@ -90,8 +94,10 @@ public class SmsReceiver extends BroadcastReceiver {
     private boolean isWalletSms(String sender, String body) {
         String s = normalizeDigits(sender).toLowerCase();
         String b = body.toLowerCase();
+        // NOTE: s.startsWith("0100") was removed — personal phone numbers must not
+        //       pass the wallet filter. Only carrier alphanumeric sender IDs are trusted.
         boolean vodafone = s.contains("vodafone") || s.contains("vf") || s.contains("فودافون")
-            || s.startsWith("0100") || s.contains("vodafone cash");
+            || s.contains("vodafone cash");
         boolean etisalat = s.contains("etisalat") || s.contains("e&") || s.contains("اتصالات")
             || s.contains("eand") || s.contains("e-money");
         boolean orange = s.contains("orange") || s.contains("أورنج") || s.contains("اورنج");
@@ -102,6 +108,36 @@ public class SmsReceiver extends BroadcastReceiver {
             || b.contains("محفظ") || b.contains("wallet")
             || b.contains("رصيد") || b.contains("balance");
         return (vodafone || etisalat || orange || we) && bodyHint;
+    }
+
+    /**
+     * SECURITY: Check if the SMS sender is a trusted carrier alphanumeric ID.
+     * Personal phone numbers (all-digit, 10-15 chars) are NOT trusted.
+     * Only official carrier gateway IDs like "VodafoneCash", "Etisalat", etc. are trusted.
+     */
+    private boolean isTrustedSender(String sender) {
+        if (sender == null) return false;
+        String s = normalizeDigits(sender).toLowerCase().trim();
+
+        // If sender is a numeric phone number (10-15 digits, optionally prefixed with +),
+        // it is a personal phone — NOT a carrier gateway. Never trust it.
+        if (s.matches("^\\+?[0-9]{10,15}$")) return false;
+
+        // Known trusted carrier sender IDs
+        String[] trustedIds = {
+            "vodafonecash", "vf-cash", "vfcash", "vodafone cash", "vodafone",
+            "etisalatcash", "etisalat", "e&cash", "eandcash",
+            "orangecash", "orange cash", "orange",
+            "wepay", "we pay", "we cash", "wecash",
+            "فودافون كاش", "فودافون",
+            "اتصالات كاش", "اتصالات",
+            "أورنج كاش", "اورنج كاش", "أورنج", "اورنج",
+            "وي كاش", "المصرية للاتصالات"
+        };
+        for (String id : trustedIds) {
+            if (s.contains(id)) return true;
+        }
+        return false;
     }
 
     /**
@@ -124,7 +160,8 @@ public class SmsReceiver extends BroadcastReceiver {
      * Queue raw SMS event for later drain (when app comes to foreground).
      */
     private void queuePendingEvent(Context context, String sender, String body,
-                                   int walletSlot, String shiftId, String simNumber) {
+                                   int walletSlot, String shiftId, String simNumber,
+                                   boolean trusted) {
         try {
             SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             JSONArray queue = new JSONArray(prefs.getString(PENDING_SMS_KEY, "[]"));
@@ -134,6 +171,7 @@ public class SmsReceiver extends BroadcastReceiver {
             item.put("walletSlot", walletSlot);
             item.put("shiftId", shiftId);
             item.put("simNumber", simNumber);
+            item.put("trusted", trusted);
             item.put("timestamp", System.currentTimeMillis());
             queue.put(item);
             prefs.edit().putString(PENDING_SMS_KEY, queue.toString()).apply();

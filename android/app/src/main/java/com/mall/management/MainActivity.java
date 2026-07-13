@@ -323,7 +323,9 @@ public class MainActivity extends BridgeActivity {
     public static class PhonePlugin extends Plugin {
 
         static final String ACTION_SMS_RECEIVED = SmsReceiver.ACTION_SMS_RECEIVED;
+        static final String ACTION_USSD_RESPONSE = "com.mall.management.USSD_RESPONSE";
         private BroadcastReceiver smsReceiver;
+        private BroadcastReceiver ussdReceiver;
 
         @Override
         public void load() {
@@ -337,24 +339,39 @@ public class MainActivity extends BridgeActivity {
                     data.put("walletSlot", intent.getIntExtra("walletSlot", 0));
                     data.put("shiftId", intent.getStringExtra("shiftId"));
                     data.put("simNumber", intent.getStringExtra("simNumber"));
+                    data.put("trusted", intent.getBooleanExtra("trusted", false));
                     notifyListeners("smsReceived", data);
+                }
+            };
+            
+            ussdReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    JSObject data = new JSObject();
+                    data.put("response", intent.getStringExtra("response"));
+                    notifyListeners("ussdResponse", data);
                 }
             };
 
             IntentFilter filter = new IntentFilter(ACTION_SMS_RECEIVED);
+            IntentFilter ussdFilter = new IntentFilter(ACTION_USSD_RESPONSE);
+            
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 getContext().registerReceiver(smsReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                getContext().registerReceiver(ussdReceiver, ussdFilter, Context.RECEIVER_NOT_EXPORTED);
             } else {
                 getContext().registerReceiver(smsReceiver, filter);
+                getContext().registerReceiver(ussdReceiver, ussdFilter);
             }
         }
 
         @Override
         protected void handleOnDestroy() {
             if (smsReceiver != null) {
-                try {
-                    getContext().unregisterReceiver(smsReceiver);
-                } catch (IllegalArgumentException ignored) {}
+                try { getContext().unregisterReceiver(smsReceiver); } catch (Exception ignored) {}
+            }
+            if (ussdReceiver != null) {
+                try { getContext().unregisterReceiver(ussdReceiver); } catch (Exception ignored) {}
             }
         }
 

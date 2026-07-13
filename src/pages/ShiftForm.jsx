@@ -90,7 +90,7 @@ export default function ShiftForm() {
     if (sms.shiftId && sms.shiftId !== shift.id) return
 
     const result = await processSms(
-      { sender: sms.sender, body: sms.body, walletSlot: sms.walletSlot, simNumber: sms.simNumber },
+      { sender: sms.sender, body: sms.body, walletSlot: sms.walletSlot, simNumber: sms.simNumber, trusted: sms.trusted },
       {
         shiftId: shift.id,
         employeeId: profile.id,
@@ -146,7 +146,12 @@ export default function ShiftForm() {
     )
 
     if (result) {
-      if (result.category === 'balance') {
+      if (result.blocked) {
+        pushNotification(
+          `🚫 تم حظر رسالة مزورة: ${result.blocked.amount} جنيه من "${result.blocked.sender}" — المرسل غير موثوق`,
+          'warning'
+        )
+      } else if (result.category === 'balance') {
         pushNotification(`💰 تحديث رصيد: الرصيد = ${result.amount} جنيه`, 'info')
       }
       // Transfer confirmations are handled by onTransferUpdated above
@@ -184,8 +189,39 @@ export default function ShiftForm() {
       await handleSmsReceived(sms)
     })
 
-    return () => { listenerPromise?.then?.(h => h.remove()) }
-  }, [handleSmsReceived])
+    const ussdListenerPromise = Phone.addListener?.('ussdResponse', async (data) => {
+      const responseText = data.response
+      if (responseText && typeof window.pendingBalanceWalletIndex === 'number') {
+        const walletIndex = window.pendingBalanceWalletIndex
+        pushNotification('رد الشبكة: ' + responseText, 'info')
+        
+        // Extract numbers from response
+        const normalized = responseText.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
+        const match = normalized.match(/(?:EGP|egp|ج\.?م|جنيه|LE|le|رصيد.*)\s*([0-9]+(?:[.,][0-9]+)?)|([0-9]+(?:[.,][0-9]+)?)\s*(?:EGP|egp|ج\.?م|جنيه|LE|le)/i)
+        
+        let amountStr = null
+        if (match) amountStr = match[1] || match[2]
+        else {
+           const numberMatch = normalized.match(/([0-9]+(?:[.,][0-9]+)?)/)
+           if (numberMatch) amountStr = numberMatch[1]
+        }
+
+        if (amountStr) {
+           const amount = parseFloat(amountStr.replace(',', '.'))
+           if (!isNaN(amount)) {
+              updateWallet(walletIndex, 'opening', amount)
+              pushNotification(`✅ تم سحب الرصيد تلقائياً (${amount} جنيه) ووضعه في البداية`, 'success')
+           }
+        }
+        window.pendingBalanceWalletIndex = null // clear
+      }
+    })
+
+    return () => { 
+      listenerPromise?.then?.(h => h.remove()) 
+      ussdListenerPromise?.then?.(h => h.remove())
+    }
+  }, [handleSmsReceived, updateWallet])
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform() || !shift?.id) return
@@ -335,6 +371,7 @@ async function startShift() {
       supabase.from('instapay_transactions').select('*').eq('shift_id', shiftId).order('created_at', { ascending: false }),
     ])
     if (fawryData.data?.length) {
+      const defaultOrder = ['فوري رئيسي', 'فوري هواء', 'كاش اوت', 'ممكن 1', 'ممكن 2']
       const sanitized = fawryData.data.map(item => ({
         ...item,
         opening: item.opening === 0 ? '' : (item.opening ?? ''),
@@ -342,6 +379,7 @@ async function startShift() {
         collections: item.collections === 0 ? '' : (item.collections ?? ''),
         closing: item.closing === 0 ? '' : (item.closing ?? ''),
       }))
+      sanitized.sort((a, b) => defaultOrder.indexOf(a.machine_name) - defaultOrder.indexOf(b.machine_name))
       setFawry(sanitized)
     }
     if (drawerData.data) {
@@ -717,8 +755,36 @@ async function startShift() {
     
     if (window.Capacitor?.isNativePlatform()) {
       try {
-        await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex })
         pushNotification('جاري الاستعلام عن الرصيد...', 'info')
+        window.pendingBalanceWalletIndex = walletIndex // Store which wallet is being checked
+        const result = await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex })
+        
+        if (result && result.response) {
+          pushNotification('رد الشبكة: ' + result.response, 'info')
+          
+          // Extract numbers from response
+          const normalized = result.response.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
+          
+          // Look for amount next to currency keywords
+          const match = normalized.match(/(?:EGP|egp|ج\.?م|جنيه|LE|le|رصيد.*)\s*([0-9]+(?:[.,][0-9]+)?)|([0-9]+(?:[.,][0-9]+)?)\s*(?:EGP|egp|ج\.?م|جنيه|LE|le)/i)
+          
+          let amountStr = null
+          if (match) {
+            amountStr = match[1] || match[2]
+          } else {
+             // Fallback: get the first decimal/integer found
+             const numberMatch = normalized.match(/([0-9]+(?:[.,][0-9]+)?)/)
+             if (numberMatch) amountStr = numberMatch[1]
+          }
+
+          if (amountStr) {
+             const amount = parseFloat(amountStr.replace(',', '.'))
+             if (!isNaN(amount)) {
+                updateWallet(walletIndex, 'opening', amount)
+                pushNotification(`✅ تم سحب الرصيد تلقائياً (${amount} جنيه) ووضعه في البداية`, 'success')
+             }
+          }
+        }
       } catch (err) {
         alert('فشل الاستعلام: ' + (err.message || err))
       }
@@ -764,6 +830,53 @@ async function startShift() {
         <div style={styles.header}>
           <button onClick={() => { setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setPendingTransfer(null) }} style={styles.logoutBtn}>رجوع</button>
           <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '20px' }}>تحويل أموال</p>
+        </div>
+
+        {/* Quick Switch Wallets Tab Bar */}
+        <div style={{
+          display: 'flex',
+          gap: '8px',
+          overflowX: 'auto',
+          padding: '10px 15px',
+          backgroundColor: '#fff',
+          borderBottom: '1px solid #e0e0e0',
+          scrollbarWidth: 'none',
+          msOverflowStyle: 'none',
+        }}>
+          {wallets.map((w, idx) => {
+            const walletSim = sims[idx]
+            const walletNetwork = getNetworkInfo(walletSim)
+            if (!walletSim) return null // Hide wallets that do not have a SIM number registered
+
+            const isActive = transferWallet === idx
+            return (
+              <button
+                key={idx}
+                onClick={() => handleTransfer(idx)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 12px',
+                  borderRadius: '20px',
+                  border: isActive ? `2px solid ${walletNetwork?.color || '#000'}` : '1px solid #e0e0e0',
+                  backgroundColor: isActive ? `${walletNetwork?.color}10` : '#f5f5f5',
+                  color: isActive ? (walletNetwork?.color || '#000') : '#555',
+                  fontWeight: 'bold',
+                  fontSize: '14px',
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s',
+                  boxShadow: isActive ? '0 2px 4px rgba(0,0,0,0.1)' : 'none',
+                }}
+              >
+                {walletNetwork?.logo && (
+                  <img src={walletNetwork.logo} alt="" style={{ width: '18px', height: '18px', objectFit: 'contain' }} />
+                )}
+                <span>{w.wallet_name}</span>
+              </button>
+            )
+          })}
         </div>
 
         <div style={styles.transferContainer}>

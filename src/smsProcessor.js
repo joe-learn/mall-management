@@ -73,6 +73,30 @@ function detectNetwork(sender) {
   return null
 }
 
+// --- SECURITY: Check if SMS sender is a trusted carrier gateway ---
+// Personal phone numbers (all digits, 10-15 chars) are NOT trusted.
+// Only official carrier alphanumeric sender IDs are trusted.
+function isTrustedSender(sender) {
+  if (!sender) return false
+  const s = normalizeDigits(sender).toLowerCase().trim()
+
+  // If sender is a numeric phone number, it's a personal phone — never trust
+  if (/^\+?[0-9]{10,15}$/.test(s)) return false
+
+  // Known trusted carrier sender IDs
+  const trustedIds = [
+    'vodafonecash', 'vf-cash', 'vfcash', 'vodafone cash', 'vodafone',
+    'etisalatcash', 'etisalat', 'e&cash', 'eandcash',
+    'orangecash', 'orange cash', 'orange',
+    'wepay', 'we pay', 'we cash', 'wecash',
+    'فودافون كاش', 'فودافون',
+    'اتصالات كاش', 'اتصالات',
+    'أورنج كاش', 'اورنج كاش', 'أورنج', 'اورنج',
+    'وي كاش', 'المصرية للاتصالات',
+  ]
+  return trustedIds.some(id => s.includes(id))
+}
+
 // --- Classify SMS body into a category ---
 function classifySms(body) {
   if (!body) return 'unknown'
@@ -253,7 +277,7 @@ async function matchTransfer({ shiftId, simNumber, amount, phoneHint, transactio
 //
 // Returns: { category, amount, smsRecord, matchResult }
 export async function processSms(sms, context) {
-  const { sender, body, walletSlot } = sms
+  const { sender, body, walletSlot, trusted } = sms
   const { shiftId, employeeId, sims } = context
 
   if (!shiftId || !employeeId || !body) return null
@@ -420,6 +444,33 @@ export async function processSms(sms, context) {
 
     case 'transfer_received': {
       if (!amount) break
+
+      // SECURITY: Only accept receive confirmations from trusted carrier senders.
+      // Use the trusted flag from Android if available, otherwise check here.
+      const senderIsTrusted = trusted !== undefined ? trusted : isTrustedSender(sender)
+      if (!senderIsTrusted) {
+        console.warn(`[smsProcessor] BLOCKED: Untrusted sender "${sender}" sent receive-format SMS for ${amount} EGP`)
+        await logEvent({
+          eventType: 'fraud_attempt',
+          smsId: smsRecord.id,
+          simNumber,
+          description: `BLOCKED: Untrusted sender "${sender}" sent receive-format SMS for ${amount} EGP`,
+          metadata: { sender, body: body.substring(0, 200), amount },
+        })
+        // Mark SMS as rejected
+        await supabase.from('sms_transactions')
+          .update({ category: 'rejected_untrusted' })
+          .eq('id', smsRecord.id)
+
+        // Return blocked info so UI can show a warning to the employee
+        return {
+          category,
+          amount,
+          smsRecord,
+          matchResult: null,
+          blocked: { sender, amount, reason: 'untrusted_sender' },
+        }
+      }
 
       // Directly insert new completed transfer for received money
       const { data: newTransfer, error: txError } = await supabase
