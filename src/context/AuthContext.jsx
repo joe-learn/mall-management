@@ -24,10 +24,11 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      setUser(session?.user ?? null)
       if (session?.user) {
         await fetchProfile(session.user.id)
+        setUser(session.user)
       } else {
+        setUser(null)
         setProfile(null)
       }
       setLoading(false)

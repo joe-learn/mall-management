@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
-import { supabaseAdmin } from '../supabaseAdmin'
+import { manageStaff } from '../staffApi'
 import { useAuth } from '../context/AuthContext'
 
 const C = {
@@ -115,19 +115,15 @@ export default function AdminDashboard() {
       return
     }
     setAddingEmployee(true)
-    const { data, error } = await supabaseAdmin.auth.admin.createUser({
-      email: newEmployee.email,
-      password: newEmployee.password,
-      email_confirm: true,
-    })
-    if (error) { alert('حصل خطأ: ' + error.message); setAddingEmployee(false); return }
-    await supabase.from('users').insert({
-      id: data.user.id,
+    const { error } = await manageStaff({
+      action: 'create',
       name: newEmployee.name,
       email: newEmployee.email,
+      password: newEmployee.password,
       role: newEmployee.role,
       branch_id: newEmployee.branch_id,
     })
+    if (error) { alert('حصل خطأ: ' + error); setAddingEmployee(false); return }
     alert('تم إضافة الموظف ✅')
     setNewEmployee({ name: '', email: '', password: '', role: 'employee', branch_id: '' })
     fetchEmployees()
@@ -143,31 +139,21 @@ export default function AdminDashboard() {
   }
 
   async function deleteEmployee(id) {
-  if (!window.confirm('هل تريد حذف هذا الموظف؟')) return
-  
-  // مسح كل الداتا المرتبطة أولاً
-  const { data: empShifts } = await supabase
-    .from('shifts').select('id').eq('employee_id', id)
-  
-  if (empShifts?.length) {
-    const shiftIds = empShifts.map(s => s.id)
-    await Promise.all([
-      supabase.from('fawry').delete().in('shift_id', shiftIds),
-      supabase.from('drawer').delete().in('shift_id', shiftIds),
-      supabase.from('wallets').delete().in('shift_id', shiftIds),
-      supabase.from('instagram').delete().in('shift_id', shiftIds),
-      supabase.from('drawer_movements').delete().in('shift_id', shiftIds),
-      supabase.from('sim_numbers').delete().in('shift_id', shiftIds),
-      supabase.from('transfers').delete().in('shift_id', shiftIds),
-      supabase.from('instapay_transactions').delete().in('shift_id', shiftIds),
-    ])
-    await supabase.from('shifts').delete().eq('employee_id', id)
+    if (!window.confirm('هل تريد حذف هذا الموظف؟')) return
+    const { error, code } = await manageStaff({ action: 'delete', id })
+    if (error) {
+      if (code === 'HAS_HISTORY') {
+        if (window.confirm(error + '\n\nتحب توقف الحساب بدل المسح؟')) {
+          const res = await manageStaff({ action: 'set_active', id, active: false })
+          alert(res.error ? 'حصل خطأ: ' + res.error : 'تم إيقاف الحساب ✅')
+        }
+      } else {
+        alert('حصل خطأ: ' + error)
+      }
+      return
+    }
+    setEmployees(employees.filter(e => e.id !== id))
   }
-
-  await supabase.from('users').delete().eq('id', id)
-  await supabaseAdmin.auth.admin.deleteUser(id)
-  setEmployees(employees.filter(e => e.id !== id))
-}
 
   if (loading) return <div style={styles.center}>جاري التحميل...</div>
 
@@ -620,7 +606,6 @@ export default function AdminDashboard() {
                 onChange={e => setNewEmployee({ ...newEmployee, role: e.target.value })}>
                 <option value="employee">موظف</option>
                 <option value="branch_manager">مدير فرع</option>
-                <option value="admin">أدمن</option>
               </select>
               <select style={styles.input} value={newEmployee.branch_id}
                 onChange={e => setNewEmployee({ ...newEmployee, branch_id: e.target.value })}>
@@ -643,7 +628,6 @@ export default function AdminDashboard() {
                       onChange={x => setEditingEmployee({ ...editingEmployee, role: x.target.value })}>
                       <option value="employee">موظف</option>
                       <option value="branch_manager">مدير فرع</option>
-                      <option value="admin">أدمن</option>
                     </select>
                     <select style={styles.input} value={editingEmployee.branch_id}
                       onChange={x => setEditingEmployee({ ...editingEmployee, branch_id: x.target.value })}>

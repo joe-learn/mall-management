@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import kashefLogo from '../assets/kashef.jpeg'
 
@@ -9,7 +8,6 @@ export default function Login() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const { signIn } = useAuth()
-  const navigate = useNavigate()
 
   async function handleLogin() {
     setLoading(true)
@@ -18,8 +16,6 @@ export default function Login() {
     if (error) {
       setError('البريد الإلكتروني أو كلمة السر غير صحيحة')
       console.log(error)
-    } else {
-      navigate('/shift')
     }
     setLoading(false)
   }

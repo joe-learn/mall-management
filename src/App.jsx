@@ -17,10 +17,17 @@ function PrivateRoute({ children, roles = [] }) {
 }
 
 function AppRoutes() {
-  const { user, profile, loading } = useAuth()
+  const { user, profile, loading, signOut } = useAuth()
   if (loading) return (
     <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', fontSize: '18px' }}>
       جاري التحميل...
+    </div>
+  )
+
+  if (user && !profile) return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', justifyContent: 'center', alignItems: 'center', height: '100vh', fontSize: '16px', padding: '24px', textAlign: 'center' }}>
+      <div>الحساب ده مش مسجّل في النظام. كلّم الأدمن.</div>
+      <button onClick={signOut} style={{ padding: '10px 20px', fontSize: '16px' }}>تسجيل الخروج</button>
     </div>
   )
 
