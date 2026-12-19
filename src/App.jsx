@@ -4,6 +4,7 @@ import Login from './pages/Login'
 import ShiftForm from './pages/ShiftForm'
 import AdminDashboard from './pages/AdminDashboard'
 import BranchManagerDashboard from './pages/BranchManagerDashboard'
+import AccessibilityButton from './components/AccessibilityButton'
 
 function PrivateRoute({ children, roles = [] }) {
   const { user, profile, loading } = useAuth()
@@ -66,6 +67,7 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <AppRoutes />
+        <AccessibilityButton />
       </BrowserRouter>
     </AuthProvider>
   )

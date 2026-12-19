@@ -1,0 +1,132 @@
+/* ---------- Modes (toggled by classes on <html>) ---------- */
+
+/* Text size: scales the whole app together. */
+html.a11y-zoomed #root { zoom: var(--a11y-zoom, 1); }
+/* Full-height screens must still fit the real viewport when zoomed. */
+html.a11y-zoomed #root [style*="100dvh"] { min-height: calc(100dvh / var(--a11y-zoom, 1)) !important; }
+
+/* Dark mode: invert the page, then flip images back so logos keep their colours. */
+html.a11y-dark { filter: invert(1) hue-rotate(180deg); background: #fff; }
+html.a11y-dark img, html.a11y-dark video, html.a11y-dark canvas { filter: invert(1) hue-rotate(180deg); }
+html.a11y-contrast { filter: contrast(1.35) saturate(1.15); }
+html.a11y-dark.a11y-contrast { filter: invert(1) hue-rotate(180deg) contrast(1.35) saturate(1.15); }
+/* Dark mode: keep field outlines visible (a pale border would invert into the background). */
+html.a11y-dark #root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea) {
+  border: 2px solid #64748b !important;
+}
+
+/* Bigger touch targets. */
+html.a11y-targets #root button,
+html.a11y-targets #root select,
+html.a11y-targets #root input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
+  min-height: 52px; /* height only: a min-width would let tab labels shrink and overlap */
+}
+html.a11y-targets #root label:has(input[type="checkbox"]) { min-height: 48px; }
+
+/* Wider line spacing. (No letter-spacing: it breaks Arabic letter joining.) */
+html.a11y-spacing #root * { line-height: 1.9 !important; word-spacing: 0.12em; }
+
+/* Stop motion without hiding content that animates in. */
+html.a11y-motion *, html.a11y-motion *::before, html.a11y-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Make buttons, fields and links easy to spot and to follow with a keyboard. */
+html.a11y-focus #root :is(button, a, select, input, textarea, [role="button"]) {
+  outline: 2px solid #b45309;
+  outline-offset: 2px;
+}
+html.a11y-focus :focus-visible { outline: 4px solid #f59e0b !important; outline-offset: 3px !important; }
+
+/* ---------- The button and panel (rendered outside #root, never zoomed) ---------- */
+
+.a11y-fab {
+  position: fixed;
+  left: 12px;
+  bottom: 16px;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  z-index: 9998;
+  width: 48px; height: 48px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  background: #4f46e5; color: #fff;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+  display: grid; place-items: center;
+  cursor: pointer; padding: 0; opacity: 0.92;
+  -webkit-tap-highlight-color: transparent;
+}
+.a11y-fab--right { left: auto; right: 12px; }
+.a11y-fab:active { transform: scale(0.94); }
+.a11y-fab svg { width: 28px; height: 28px; }
+
+.a11y-backdrop {
+  position: fixed; inset: 0; z-index: 9999;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+.a11y-panel {
+  direction: rtl; text-align: right;
+  width: 100%; max-width: 440px;
+  max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain;
+  background: #fff; color: #0f172a;
+  border-radius: 22px 22px 0 0;
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.3);
+  font-family: 'Cairo', sans-serif;
+}
+@media (min-width: 520px) {
+  .a11y-backdrop { align-items: center; }
+  .a11y-panel { border-radius: 22px; max-height: 90dvh; }
+}
+.a11y-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.a11y-title { font-size: 20px; font-weight: 800; margin: 0; }
+.a11y-sub { font-size: 14px; color: #475569; margin: 0 0 14px; }
+.a11y-close {
+  width: 44px; height: 44px; border-radius: 50%; border: 0; cursor: pointer;
+  background: #f1f5f9; color: #0f172a; font-size: 22px; line-height: 1;
+}
+.a11y-section { font-size: 14px; font-weight: 700; color: #475569; margin: 16px 0 8px; }
+
+.a11y-size { display: grid; grid-template-columns: 56px 1fr 56px; gap: 10px; align-items: center; }
+.a11y-size button {
+  height: 56px; border-radius: 14px; border: 2px solid #c7d2fe; background: #eef2ff; color: #3730a3;
+  font-size: 22px; font-weight: 800; cursor: pointer;
+}
+.a11y-size button:disabled { opacity: 0.4; cursor: not-allowed; }
+.a11y-size-mid { text-align: center; }
+.a11y-size-value { font-size: 20px; font-weight: 800; }
+.a11y-dots { display: flex; justify-content: center; gap: 6px; margin-top: 6px; }
+.a11y-dots i { width: 22px; height: 6px; border-radius: 3px; background: #cbd5e1; }
+.a11y-dots i.on { background: #4f46e5; }
+
+.a11y-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 60px; padding: 10px 14px; margin-bottom: 8px;
+  border: 2px solid #e2e8f0; border-radius: 14px; background: #f8fafc; color: #0f172a;
+  font-size: 16px; font-weight: 700; text-align: right; cursor: pointer;
+}
+.a11y-row[aria-checked="true"] { border-color: #4f46e5; background: #eef2ff; }
+.a11y-row small { display: block; font-size: 13px; font-weight: 400; color: #475569; margin-top: 2px; }
+.a11y-switch {
+  flex: none; width: 52px; height: 30px; border-radius: 15px; background: #94a3b8;
+  position: relative; transition: background 0.2s;
+}
+.a11y-switch::after {
+  content: ''; position: absolute; top: 3px; right: 3px; width: 24px; height: 24px;
+  border-radius: 50%; background: #fff; transition: transform 0.2s;
+}
+.a11y-row[aria-checked="true"] .a11y-switch { background: #4f46e5; }
+.a11y-row[aria-checked="true"] .a11y-switch::after { transform: translateX(-22px); }
+
+.a11y-reset {
+  width: 100%; min-height: 54px; margin-top: 8px; border-radius: 14px; cursor: pointer;
+  border: 2px solid #fecdd3; background: #fff1f2; color: #be123c; font-size: 16px; font-weight: 800;
+}
+.a11y-note { font-size: 13px; color: #64748b; text-align: center; margin: 12px 0 0; }
+
+.a11y-fab:focus-visible, .a11y-panel button:focus-visible {
+  outline: 4px solid #f59e0b; outline-offset: 2px;
+}
