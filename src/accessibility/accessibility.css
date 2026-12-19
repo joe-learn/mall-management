@@ -5,15 +5,7 @@ html.a11y-zoomed #root { zoom: var(--a11y-zoom, 1); }
 /* Full-height screens must still fit the real viewport when zoomed. */
 html.a11y-zoomed #root [style*="100dvh"] { min-height: calc(100dvh / var(--a11y-zoom, 1)) !important; }
 
-/* Dark mode: invert the page, then flip images back so logos keep their colours. */
-html.a11y-dark { filter: invert(1) hue-rotate(180deg); background: #fff; }
-html.a11y-dark img, html.a11y-dark video, html.a11y-dark canvas { filter: invert(1) hue-rotate(180deg); }
 html.a11y-contrast { filter: contrast(1.35) saturate(1.15); }
-html.a11y-dark.a11y-contrast { filter: invert(1) hue-rotate(180deg) contrast(1.35) saturate(1.15); }
-/* Dark mode: keep field outlines visible (a pale border would invert into the background). */
-html.a11y-dark #root :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea) {
-  border: 2px solid #64748b !important;
-}
 
 /* Bigger touch targets. */
 html.a11y-targets #root button,
@@ -130,3 +122,27 @@ html.a11y-focus :focus-visible { outline: 4px solid #f59e0b !important; outline-
 .a11y-fab:focus-visible, .a11y-panel button:focus-visible {
   outline: 4px solid #f59e0b; outline-offset: 2px;
 }
+
+/* Quick "back" pill, shown only inside an inner screen. */
+.a11y-pill {
+  position: fixed; left: 12px; z-index: 9998;
+  height: 44px; padding: 0 18px; border-radius: 22px;
+  border: 2px solid #fff; background: #0f172a; color: #fff;
+  font-family: 'Cairo', sans-serif; font-size: 16px; font-weight: 800;
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
+  -webkit-tap-highlight-color: transparent;
+}
+.a11y-pill--right { left: auto; right: 12px; }
+.a11y-pill:active { transform: scale(0.96); }
+.a11y-pill:focus-visible { outline: 4px solid #f59e0b; outline-offset: 2px; }
+
+/* Big navigation buttons at the top of the panel. */
+.a11y-nav {
+  width: 100%; min-height: 60px; margin-bottom: 8px; border-radius: 14px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  font-family: 'Cairo', sans-serif; font-size: 18px; font-weight: 800;
+}
+.a11y-nav--primary { border: 0; background: #4f46e5; color: #fff; }
+.a11y-nav--danger { border: 2px solid #fecdd3; background: #fff1f2; color: #be123c; }
+.a11y-nav--confirm { background: #be123c; border-color: #be123c; color: #fff; }

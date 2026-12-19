@@ -10,7 +10,6 @@ export const ZOOM_LEVELS = [1, 1.1, 1.2, 1.35]
 
 export const DEFAULTS = {
   zoom: 0,          // index in ZOOM_LEVELS
-  dark: false,      // dark mode
   contrast: false,  // high contrast
   targets: false,   // bigger buttons / fields
   spacing: false,   // wider line spacing
@@ -64,13 +63,9 @@ export function applySettings(s) {
   const html = document.documentElement
   html.classList.toggle('a11y-zoomed', s.zoom > 0)
   html.style.setProperty('--a11y-zoom', String(ZOOM_LEVELS[s.zoom] ?? 1))
-  html.classList.toggle('a11y-dark', s.dark)
   html.classList.toggle('a11y-contrast', s.contrast)
   html.classList.toggle('a11y-targets', s.targets)
   html.classList.toggle('a11y-spacing', s.spacing)
   html.classList.toggle('a11y-motion', s.motion)
   html.classList.toggle('a11y-focus', s.focus)
-  // Mobile browsers tint the address bar with this colour.
-  const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', s.dark ? '#f0f4ff' : '#0f172a')
 }

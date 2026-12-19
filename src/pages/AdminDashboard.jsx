@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { manageStaff } from '../staffApi'
+import { useBackHandler } from '../navigation/backStack'
 import { useAuth } from '../context/AuthContext'
 
 const C = {
@@ -27,6 +28,9 @@ export default function AdminDashboard() {
   const [newEmployee, setNewEmployee] = useState({ name: '', email: '', password: '', role: 'employee', branch_id: '' })
   const [addingEmployee, setAddingEmployee] = useState(false)
   const [editingEmployee, setEditingEmployee] = useState(null)
+
+  // Phone Back / the floating back button closes the shift-details screen.
+  useBackHandler(!!shiftDetails, () => { setShiftDetails(null); setProfit(null) })
 
   useEffect(() => {
     fetchBranches()
@@ -698,6 +702,7 @@ const styles = {
     padding: '8px 16px',
     borderRadius: '20px',
     cursor: 'pointer',
+    minHeight: '44px',
     fontSize: '13px',
     fontWeight: '600',
     transition: 'var(--transition)',

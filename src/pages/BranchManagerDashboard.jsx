@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
+import { useBackHandler } from '../navigation/backStack'
 
 const C = {
   blue: 'var(--primary)',
@@ -18,6 +19,9 @@ export default function BranchManagerDashboard() {
   const [profit, setProfit] = useState(null)
   const [loading, setLoading] = useState(true)
   const [detailsTab, setDetailsTab] = useState('fawry')
+
+  // Phone Back / the floating back button closes the shift-details screen.
+  useBackHandler(!!shiftDetails, () => { setShiftDetails(null); setProfit(null) })
 
   useEffect(() => {
     fetchBranchShifts()
@@ -352,6 +356,7 @@ const styles = {
     padding: '8px 16px',
     borderRadius: '20px',
     cursor: 'pointer',
+    minHeight: '44px',
     fontSize: '13px',
     fontWeight: '600',
     transition: 'var(--transition)',

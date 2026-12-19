@@ -7,6 +7,7 @@ import vodafoneLogo from '../assets/vodafonecash.png'
 import etisalatLogo from '../assets/etisalatcash.png'
 import orangeLogo from '../assets/orangcash.png'
 import weLogo from '../assets/wecash.png'
+import { useBackHandler, useBeforeSignOut } from '../navigation/backStack'
 
 const Phone = registerPlugin('Phone')
 
@@ -25,6 +26,13 @@ export default function ShiftForm() {
   const [editingSim, setEditingSim] = useState(null)
   const [editingSimValue, setEditingSimValue] = useState('')
   const [pendingTransfer, setPendingTransfer] = useState(null) // ١. التحويل المعلق
+
+  // Phone Back / the floating back button closes the transfer screen.
+  useBackHandler(transferWallet !== null, () => {
+    setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setPendingTransfer(null)
+  })
+  // The floating "logout" button must save the open shift first, like the header one does.
+  useBeforeSignOut(async () => { if (shift?.status === 'open') await saveNow() })
   const [notifications, setNotifications] = useState([]) // Persistent SMS notifications
   const [expandedSmsId, setExpandedSmsId] = useState(null) // ID of transfer whose SMS is expanded
   const [isCalling, setIsCalling] = useState(false) // Prevent double clicks on call button
@@ -1643,6 +1651,7 @@ const styles = {
     padding: '8px 16px',
     borderRadius: '20px',
     cursor: 'pointer',
+    minHeight: '44px',
     fontSize: '13px',
     fontWeight: '600',
     transition: 'var(--transition)',
