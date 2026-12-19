@@ -1539,7 +1539,7 @@ async function startShift() {
               const isEditing = editingSim === i
               return (
                 <div key={i} style={{ ...styles.card, borderRight: `4px solid ${network?.color || C.blue}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                     <label style={{ fontSize: '15px', fontWeight: 'bold', color: C.blue }}>شريحة {i + 1} — محفظة {i + 1}</label>
                     {network && (
                       <div style={{ backgroundColor: network.color, padding: '5px 14px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1576,9 +1576,9 @@ async function startShift() {
                       </div>
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <p style={{ fontSize: '22px', fontWeight: 'bold', color: sim ? '#333' : '#aaa' }}>{sim || 'اضغط إضافة'}</p>
-                      <div style={{ display: 'flex', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                      <p style={{ fontSize: '20px', fontWeight: 'bold', color: sim ? '#333' : '#aaa', minWidth: 0 }}>{sim || 'اضغط إضافة'}</p>
+                      <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
                         <button style={styles.editBtn} onClick={() => { setEditingSim(i); setEditingSimValue(sim) }}>{sim ? 'تعديل' : 'إضافة'}</button>
                         {sim && <button style={styles.deleteBtn} onClick={() => deleteSim(i)}>حذف</button>}
                       </div>
@@ -1615,7 +1615,7 @@ const styles = {
     paddingBottom: '110px',
     direction: 'rtl',
     backgroundColor: 'var(--slate-50)',
-    minHeight: '100vh',
+    minHeight: '100dvh',
     boxShadow: '0 0 30px rgba(0, 0, 0, 0.05)',
   },
   center: {

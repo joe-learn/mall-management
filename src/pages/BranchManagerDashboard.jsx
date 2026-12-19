@@ -333,7 +333,7 @@ const styles = {
     direction: 'rtl',
     paddingBottom: '40px',
     backgroundColor: 'var(--slate-50)',
-    minHeight: '100vh',
+    minHeight: '100dvh',
     boxShadow: '0 0 30px rgba(0, 0, 0, 0.05)',
   },
   header: {

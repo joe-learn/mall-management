@@ -186,7 +186,7 @@ export default function AdminDashboard() {
         <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee', margin: '0', borderRadius: '0' }}>
           <p style={styles.profitLabel}>صافي الربح</p>
           <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-            {profit?.toLocaleString('ar-EG')} جنيه
+            <span dir="ltr">{profit?.toLocaleString('ar-EG')}</span> جنيه
           </p>
         </div>
 
@@ -481,7 +481,7 @@ export default function AdminDashboard() {
               <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee' }}>
                 <p style={styles.profitLabel}>صافي الربح</p>
                 <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-                  {profit?.toLocaleString('ar-EG')} جنيه
+                  <span dir="ltr">{profit?.toLocaleString('ar-EG')}</span> جنيه
                 </p>
               </div>
             </div>
@@ -640,16 +640,18 @@ export default function AdminDashboard() {
                   </div>
                 ) : (
                   <div style={{ ...styles.employeeCard, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <p style={styles.employeeName}>{e.name}</p>
                       <p style={styles.employeeInfo}>
                         {e.branches?.name} — {e.role === 'admin' ? 'أدمن' : e.role === 'branch_manager' ? 'مدير فرع' : 'موظف'}
                       </p>
                     </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      <button style={styles.editBtn} className="shimmer-btn" onClick={() => setEditingEmployee({ ...e })}>تعديل</button>
-                      <button style={styles.deleteBtn} className="shimmer-btn-red" onClick={() => deleteEmployee(e.id)}>حذف</button>
-                    </div>
+                    {e.role !== 'admin' && (
+                      <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                        <button style={styles.editBtn} className="shimmer-btn" onClick={() => setEditingEmployee({ ...e })}>تعديل</button>
+                        <button style={styles.deleteBtn} className="shimmer-btn-red" onClick={() => deleteEmployee(e.id)}>حذف</button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -669,7 +671,7 @@ const styles = {
     direction: 'rtl',
     paddingBottom: '40px',
     backgroundColor: 'var(--slate-50)',
-    minHeight: '100vh',
+    minHeight: '100dvh',
     boxShadow: '0 0 30px rgba(0, 0, 0, 0.05)',
   },
   center: {

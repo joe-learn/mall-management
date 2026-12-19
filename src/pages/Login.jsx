@@ -31,11 +31,16 @@ export default function Login() {
           <p style={styles.appSubtitle}>سجل الدخول لإدارة ورديتك اليومية</p>
         </div>
 
+        <form onSubmit={e => { e.preventDefault(); handleLogin() }}>
         <div style={styles.inputContainer}>
           <label style={styles.inputLabel}>البريد الإلكتروني</label>
           <input
             className="input-field"
             type="email"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            required
             placeholder="name@example.com"
             value={email}
             onChange={e => setEmail(e.target.value)}
@@ -47,6 +52,8 @@ export default function Login() {
           <input
             className="input-field"
             type="password"
+            autoComplete="current-password"
+            required
             placeholder="••••••••"
             value={password}
             onChange={e => setPassword(e.target.value)}
@@ -58,11 +65,12 @@ export default function Login() {
         <button
           className="btn btn-primary"
           style={{ width: '100%', marginTop: '10px' }}
-          onClick={handleLogin}
+          type="submit"
           disabled={loading}
         >
           {loading ? 'جاري تسجيل الدخول...' : 'تسجيل الدخول'}
         </button>
+        </form>
       </div>
     </div>
   )
@@ -70,7 +78,7 @@ export default function Login() {
 
 const styles = {
   container: {
-    minHeight: '100vh',
+    minHeight: '100dvh',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
