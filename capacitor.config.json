@@ -1,5 +1,9 @@
 {
-  "appId": "com.kashef.pay",
-  "appName": "Kashef Pay",
-  "webDir": "dist"
+  "appId": "com.mall.management",
+  "appName": "Mall Management",
+  "webDir": "dist",
+  "server": {
+    "url": "https://mall-management-sable.vercel.app",
+    "cleartext": false
+  }
 }
