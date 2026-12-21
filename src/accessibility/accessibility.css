@@ -3,7 +3,7 @@
 /* Text size: scales the whole app together. */
 html.a11y-zoomed #root { zoom: var(--a11y-zoom, 1); }
 /* Full-height screens must still fit the real viewport when zoomed. */
-html.a11y-zoomed #root [style*="100dvh"] { min-height: calc(100dvh / var(--a11y-zoom, 1)) !important; }
+html.a11y-zoomed #root :is([style*="100dvh"], .auth-page) { min-height: calc(100dvh / var(--a11y-zoom, 1)) !important; }
 
 html.a11y-contrast { filter: contrast(1.35) saturate(1.15); }
 
@@ -143,6 +143,7 @@ html.a11y-focus :focus-visible { outline: 4px solid #f59e0b !important; outline-
   display: flex; align-items: center; justify-content: center; gap: 10px;
   font-family: 'Cairo', sans-serif; font-size: 18px; font-weight: 800;
 }
+.a11y-nav--plain { border: 2px solid #e2e8f0; background: #f8fafc; color: #334155; }
 .a11y-nav--primary { border: 0; background: #4f46e5; color: #fff; }
 .a11y-nav--danger { border: 2px solid #fecdd3; background: #fff1f2; color: #be123c; }
 .a11y-nav--confirm { background: #be123c; border-color: #be123c; color: #fff; }

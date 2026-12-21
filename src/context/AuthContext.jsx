@@ -42,6 +42,12 @@ export function AuthProvider({ children }) {
     return { error }
   }
 
+  // Re-read my row (e.g. after the forced password change cleared its flag).
+  async function refreshProfile() {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session?.user) await fetchProfile(session.user.id)
+  }
+
   async function signOut() {
     await supabase.auth.signOut()
     setUser(null)
@@ -49,7 +55,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, profile, loading, signIn, signOut }}>
+    <AuthContext.Provider value={{ user, profile, loading, signIn, signOut, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   )

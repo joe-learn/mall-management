@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 import { DEFAULTS, ZOOM_LEVELS, applySettings, loadPos, loadSettings, savePos, saveSettings } from '../accessibility/settings'
 import { useAuth } from '../context/AuthContext'
 import { getBackDepth, goBack, runBeforeSignOut, subscribeBack } from '../navigation/backStack'
@@ -30,6 +31,7 @@ function UniversalAccessIcon() {
 export default function AccessibilityButton() {
   const [open, setOpen] = useState(false)
   const { user, signOut } = useAuth()
+  const navigate = useNavigate()
   const depth = useSyncExternalStore(subscribeBack, getBackDepth)   // > 0 = inside an inner screen
   const [confirmOut, setConfirmOut] = useState(false)
   const [s, setS] = useState(loadSettings)
@@ -170,6 +172,11 @@ export default function AccessibilityButton() {
             {depth > 0 && (
               <button type="button" className="a11y-nav a11y-nav--primary" onClick={() => { setOpen(false); goBack() }}>
                 <span aria-hidden="true">→</span> رجوع للشاشة السابقة
+              </button>
+            )}
+            {user && (
+              <button type="button" className="a11y-nav a11y-nav--plain" onClick={() => { setOpen(false); navigate('/change-password') }}>
+                تغيير كلمة السر
               </button>
             )}
             {user && (

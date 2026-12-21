@@ -21,3 +21,9 @@ export async function manageStaff(payload) {
   if (data?.error) return { error: data.error, code: data.code }
   return { data }
 }
+
+// Any signed-in user changes their own password. The server checks the current password,
+// enforces the password rules and clears the "must change password" flag.
+export function changeOwnPassword({ current, next }) {
+  return manageStaff({ action: 'change_own_password', current_password: current, new_password: next })
+}

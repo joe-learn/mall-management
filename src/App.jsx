@@ -4,13 +4,17 @@ import Login from './pages/Login'
 import ShiftForm from './pages/ShiftForm'
 import AdminDashboard from './pages/AdminDashboard'
 import BranchManagerDashboard from './pages/BranchManagerDashboard'
+import ChangePassword from './pages/ChangePassword'
 import AccessibilityButton from './components/AccessibilityButton'
+import IdleLogout from './components/IdleLogout'
+import { homeFor } from './routes'
 
 function PrivateRoute({ children, roles = [] }) {
   const { user, profile, loading } = useAuth()
   if (loading) return null
   if (!user) return <Navigate to="/login" replace />
   if (!profile) return null
+  if (profile.must_change_password) return <Navigate to="/change-password" replace />
   if (roles.length > 0 && !roles.includes(profile.role)) {
     return <Navigate to="/login" replace />
   }
@@ -32,16 +36,12 @@ function AppRoutes() {
     </div>
   )
 
-  function getHome() {
-    if (!profile) return '/login'
-    if (profile.role === 'admin') return '/admin'
-    if (profile.role === 'branch_manager') return '/branch'
-    return '/shift'
-  }
+  const getHome = () => homeFor(profile)
 
   return (
     <Routes>
       <Route path="/login" element={!user ? <Login /> : <Navigate to={getHome()} replace />} />
+      <Route path="/change-password" element={user ? <ChangePassword /> : <Navigate to="/login" replace />} />
       <Route path="/shift" element={
         <PrivateRoute roles={['employee']}>
           <ShiftForm />
@@ -68,6 +68,7 @@ export default function App() {
       <BrowserRouter>
         <AppRoutes />
         <AccessibilityButton />
+        <IdleLogout />
       </BrowserRouter>
     </AuthProvider>
   )
