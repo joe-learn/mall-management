@@ -8,6 +8,8 @@ import etisalatLogo from '../assets/etisalatcash.png'
 import orangeLogo from '../assets/orangcash.png'
 import weLogo from '../assets/wecash.png'
 import { useBackHandler, useBeforeSignOut } from '../navigation/backStack'
+import StatusLabel from '../components/StatusLabel'
+import { PhoneIcon, WalletIcon, ArrowUpIcon, ArrowDownIcon, TrashIcon, CheckCircleIcon } from '../components/Icons'
 
 const Phone = registerPlugin('Phone')
 
@@ -820,8 +822,8 @@ async function startShift() {
         </div>
       </div>
       <div style={styles.startContainer}>
-        <p style={styles.startDate}>{currentTime.toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
-        <p style={styles.startTime}>{currentTime.toLocaleTimeString('ar-EG')}</p>
+        <p style={styles.startDate}>{currentTime.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+        <p style={styles.startTime}>{currentTime.toLocaleTimeString('ar-EG-u-nu-latn')}</p>
         <button style={styles.startBtn} onClick={startShift}> بدء الوردية </button>
       </div>
     </div>
@@ -948,7 +950,7 @@ async function startShift() {
           <div style={{ backgroundColor: cashCommission ? '#e8f5e9' : '#f5f5f5', border: `2px solid ${cashCommission ? '#4caf50' : '#ccc'}`, borderRadius: '12px', padding: '14px', marginBottom: '10px', transition: 'all 0.3s' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label style={{ fontSize: '15px', fontWeight: 'bold', color: cashCommission ? '#2e7d32' : '#666' }}>
-                💵 عمولة كاش على الاستلام
+                عمولة كاش على الاستلام
               </label>
               <button onClick={() => setCashCommission(!cashCommission)}
                 style={{ width: '52px', height: '28px', borderRadius: '14px', border: 'none', cursor: 'pointer',
@@ -975,7 +977,7 @@ async function startShift() {
           {/* زرار الاتصال — يظهر فقط لو مفيش تحويل معلق */}
           {!pendingTransfer && (
             <button style={{ ...styles.transferBtn, opacity: isCalling ? 0.6 : 1, cursor: isCalling ? 'wait' : 'pointer' }} onClick={initiateCall} disabled={isCalling}>
-              <span style={{ fontSize: '28px' }}>📲</span>
+              <PhoneIcon style={{ width: 26, height: 26 }} />
               <span style={{ fontSize: '22px', fontWeight: 'bold', marginRight: '10px' }}>
                 {isCalling ? 'جاري الاتصال...' : 'اتصل للتحويل'}
               </span>
@@ -996,10 +998,10 @@ async function startShift() {
               </p>
               <div style={{ display: 'flex', gap: '10px' }}>
                 <button style={{ ...styles.confirmYesBtn }} onClick={() => confirmTransferManually(pendingTransfer.id)}>
-                  ✅ تأكيد يدوي
+                  تأكيد يدوي
                 </button>
                 <button style={{ ...styles.confirmNoBtn }} onClick={() => cancelTransfer(pendingTransfer.id)}>
-                  ❌ إلغاء التحويل
+                  إلغاء التحويل
                 </button>
               </div>
             </div>
@@ -1040,7 +1042,7 @@ async function startShift() {
               ).map(([simNumber, simTransfers]) => (
                 <div key={simNumber} style={{ marginBottom: '25px' }}>
                   <div style={{ backgroundColor: '#e3f2fd', padding: '8px 12px', borderRadius: '8px', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '8px', border: `1px solid ${C.blue}40` }}>
-                    <span style={{ fontSize: '18px' }}>📱</span>
+                    <PhoneIcon style={{ width: 18, height: 18, color: C.blue }} />
                     <p style={{ margin: 0, fontWeight: 'bold', fontSize: '15px', color: C.blue }}>شريحة رقم: <span style={{ direction: 'ltr', display: 'inline-block' }}>{simNumber}</span></p>
                   </div>
                   {simTransfers.map(t => {
@@ -1052,18 +1054,18 @@ async function startShift() {
                     }
                     const statusLabels = {
                       pending: '⏳ معلق',
-                      completed: '✅ مكتمل',
-                      ambiguous: '⚠️ يحتاج مراجعة',
-                      failed: '❌ فشل',
+                      completed: 'مكتمل',
+                      ambiguous: 'يحتاج مراجعة',
+                      failed: 'فشل',
                     }
                     const isSent = sims.includes(t.from_number)
                     const directionBadge = isSent
-                      ? { label: '📤 صادر', bg: '#ffebee', color: '#c62828', border: '#ef9a9a' }
-                      : { label: '📥 وارد', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
+                      ? { label: 'صادر', bg: '#ffebee', color: '#c62828', border: '#ef9a9a' }
+                      : { label: 'وارد', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
                     const borderColor = statusColors[t.status] || C.blue
                     const isExpanded = expandedSmsId === t.id
                     return (
-                      <div key={t.id} style={{ ...styles.transferHistoryCard, borderRight: `4px solid ${borderColor}`, marginBottom: '10px' }}>
+                      <div key={t.id} style={{ ...styles.transferHistoryCard, boxShadow: `inset -4px 0 0 ${borderColor}, var(--shadow-sm)`, marginBottom: '10px' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                           <div>
                             <div style={{ display: 'inline-block', padding: '2px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 'bold', marginBottom: '6px',
@@ -1076,18 +1078,18 @@ async function startShift() {
                               <p style={styles.transferHistoryRow}>رسوم الخدمة: <span style={{ ...styles.transferHistoryVal, color: '#c62828' }}>{t.service_fee} جنيه</span></p>
                             )}
                             <p style={styles.transferHistoryRow}>الوقت: <span style={styles.transferHistoryVal}>
-                              {new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                              {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
                             </span></p>
                             <p style={{ fontSize: '14px', fontWeight: 'bold', color: borderColor, marginTop: '4px' }}>
                               {statusLabels[t.status] || t.status}
-                              {t.completed_at && ` — ${new Date(t.completed_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`}
+                              {t.completed_at && ` — ${new Date(t.completed_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}`}
                             </p>
                             
                             {/* View SMS Button */}
                             {t.status === 'completed' && (t.sms_transactions?.body || t.sms_transactions?.[0]?.body) && (
                               <button onClick={() => setExpandedSmsId(isExpanded ? null : t.id)}
                                 style={{ marginTop: '8px', padding: '4px 8px', backgroundColor: '#f0f0f0', border: '1px solid #ccc', borderRadius: '6px', fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                {isExpanded ? '🔽 إخفاء الرسالة' : '✉️ عرض رسالة التأكيد'}
+                                {isExpanded ? 'إخفاء الرسالة' : 'عرض رسالة التأكيد'}
                               </button>
                             )}
                           </div>
@@ -1095,7 +1097,7 @@ async function startShift() {
                             {(t.status === 'ambiguous' || t.status === 'pending') && (
                               <button onClick={() => confirmTransferManually(t.id)}
                                 style={{ padding: '6px 12px', backgroundColor: '#4caf50', color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 'bold' }}>
-                                ✅ تأكيد
+                                تأكيد
                               </button>
                             )}
                             {t.status !== 'completed' && (
@@ -1103,7 +1105,7 @@ async function startShift() {
                                 if (!window.confirm('حذف العملية؟')) return
                                 await supabase.from('transfers').delete().eq('id', t.id)
                                 setTransfers(transfers.filter(x => x.id !== t.id))
-                              }} style={styles.deleteTransferBtn}>🗑</button>
+                              }} style={styles.deleteTransferBtn} aria-label="حذف"><TrashIcon /></button>
                             )}
                           </div>
                         </div>
@@ -1149,29 +1151,29 @@ async function startShift() {
         <div style={styles.shiftInfoItem}>
           <p style={styles.shiftInfoLabel}>بدأ الوردية</p>
           <p style={styles.shiftInfoValue}>
-            {shift?.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '--'}
+            {shift?.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '--'}
           </p>
         </div>
         <div style={{ width: '1px', backgroundColor: 'rgba(255,255,255,0.3)' }} />
         <div style={styles.shiftInfoItem}>
           <p style={styles.shiftInfoLabel}>موعد التسليم</p>
           <p style={{ ...styles.shiftInfoValue, color: '#ffd54f' }}>
-            {expectedEnd ? expectedEnd.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : '--'}
+            {expectedEnd ? expectedEnd.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : '--'}
           </p>
         </div>
         <div style={{ width: '1px', backgroundColor: 'rgba(255,255,255,0.3)' }} />
         <div style={styles.shiftInfoItem}>
           <p style={styles.shiftInfoLabel}>الحالة</p>
-          <p style={{ ...styles.shiftInfoValue, color: '#a5d6a7' }}>
-            {shift?.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
+          <p style={{ ...styles.shiftInfoValue, color: shift?.status === 'open' ? '#6ee7b7' : '#fca5a5' }}>
+            <StatusLabel open={shift?.status === 'open'} />
           </p>
         </div>
       </div>
 
-      {lastSaved && <div style={styles.savedBanner}>✅ تم الحفظ تلقائياً</div>}
+      {lastSaved && <div style={styles.savedBanner}><CheckCircleIcon /> تم الحفظ تلقائياً</div>}
       {/* USSD enable banner hidden */}
 
-      <div style={styles.tabs}>
+      <div className="app-tabs" style={styles.tabs}>
         {sections.map(s => (
           <button key={s.key} onClick={() => setActiveSection(s.key)}
             style={{ ...styles.tab, ...(activeSection === s.key ? styles.activeTab : {}) }}>
@@ -1180,7 +1182,7 @@ async function startShift() {
         ))}
       </div>
 
-      <div style={styles.content}>
+      <div key={activeSection} style={styles.content}>
 
         {activeSection === 'fawry' && (
           <div>
@@ -1258,10 +1260,10 @@ async function startShift() {
                     </div>
                   </div>
                 ) : (
-                  <div style={{ ...styles.card, borderRight: `4px solid ${m.type === 'in' ? C.blue : C.red}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ ...styles.card, boxShadow: `inset -4px 0 0 ${m.type === 'in' ? C.blue : C.red}, var(--shadow-sm)`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <p style={{ fontWeight: 'bold', color: m.type === 'in' ? C.blue : C.red, fontSize: '16px' }}>
-                        {m.type === 'in' ? '⬇️ داخل' : '⬆️ خارج'} — {m.amount} جنيه
+                        {m.type === 'in' ? <><ArrowDownIcon /> داخل</> : <><ArrowUpIcon /> خارج</>} — {m.amount} جنيه
                       </p>
                       <p style={{ color: '#666', fontSize: '14px' }}>{m.description}</p>
                     </div>
@@ -1283,7 +1285,7 @@ async function startShift() {
               const sim = sims[i]
               const network = getNetworkInfo(sim)
               return (
-                <div key={i} style={{ ...styles.card, borderRight: `4px solid ${network?.color || C.blue}`,boxShadow: `0 4px 15px ${network?.color || C.blue}30`}}>
+                <div key={i} style={{ ...styles.card, boxShadow: `inset -4px 0 0 ${network?.color || C.blue}, 0 4px 15px ${network?.color || C.blue}30` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                     <p style={styles.machineName}>{wallet.wallet_name}</p>
                     {sim ? (
@@ -1311,11 +1313,11 @@ async function startShift() {
                   <div style={{ display: 'flex', gap: '10px', marginTop: '14px' }}>
                     <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: network?.color || C.blue }}
                       onClick={() => handleTransfer(i)}>
-                      📞 تحويل {network ? `(${network.name})` : ''}
+                      <PhoneIcon /> تحويل
                     </button>
                     <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#607d8b' }}
                       onClick={() => checkWalletBalance(i)}>
-                      💰 استعلام عن الرصيد
+                      <WalletIcon /> استعلام الرصيد
                     </button>
                   </div>
                 </div>
@@ -1366,7 +1368,7 @@ async function startShift() {
                   }}
                   onClick={() => setInstapayType('in')}
                 >
-                  ⬇️ استقبال أموال
+                  <ArrowDownIcon /> استقبال أموال
                 </button>
                 <button
                   type="button"
@@ -1388,7 +1390,7 @@ async function startShift() {
                     setAddCommissionToDrawer(false);
                   }}
                 >
-                  ⬆️ إرسال أموال
+                  <ArrowUpIcon /> إرسال أموال
                 </button>
               </div>
 
@@ -1442,13 +1444,13 @@ async function startShift() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <p style={{ color: '#666', fontSize: '15px' }}>إجمالي الاستقبال</p>
                   <p style={{ fontSize: '26px', fontWeight: 'bold', color: C.green }}>
-                    {instapayTransactions.filter(t => t.type !== 'out').reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                    {instapayTransactions.filter(t => t.type !== 'out').reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                   </p>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px' }}>
                   <p style={{ color: '#666', fontSize: '15px' }}>إجمالي الإرسال</p>
                   <p style={{ fontSize: '26px', fontWeight: 'bold', color: C.red }}>
-                    {instapayTransactions.filter(t => t.type === 'out').reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                    {instapayTransactions.filter(t => t.type === 'out').reduce((sum, t) => sum + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                   </p>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', borderTop: '1px solid #ccc', paddingTop: '10px' }}>
@@ -1457,7 +1459,7 @@ async function startShift() {
                     const net = instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount) : Number(t.amount)), 0);
                     return (
                       <p style={{ fontSize: '26px', fontWeight: 'bold', color: net >= 0 ? C.green : C.red }}>
-                        {net.toLocaleString('ar-EG')} جنيه
+                        {net.toLocaleString('en-US')} جنيه
                       </p>
                     );
                   })()}
@@ -1512,20 +1514,20 @@ async function startShift() {
                 ) : (
                   <div style={{ 
                     ...styles.card, 
-                    borderRight: `4px solid ${t.type === 'out' ? C.red : C.green}`, 
+                    boxShadow: `inset -4px 0 0 ${t.type === 'out' ? C.red : C.green}, var(--shadow-sm)`, 
                     display: 'flex', 
                     justifyContent: 'space-between', 
                     alignItems: 'center' 
                   }}>
                     <div>
                       <p style={{ fontWeight: 'bold', color: t.type === 'out' ? C.red : C.green, fontSize: '20px' }}>
-                        {t.type === 'out' ? '⬆️ إرسال' : '⬇️ استقبال'} — {Number(t.amount).toLocaleString('ar-EG')} جنيه
+                        {t.type === 'out' ? <><ArrowUpIcon /> إرسال</> : <><ArrowDownIcon /> استقبال</>} — {Number(t.amount).toLocaleString('en-US')} جنيه
                       </p>
                       {t.sender_name && <p style={{ color: '#555', fontSize: '15px' }}>{t.type === 'out' ? 'إلى:' : 'من:'} {t.sender_name}</p>}
                       {t.phone && <p style={{ color: '#555', fontSize: '15px' }}>رقم: {t.phone}</p>}
-                      {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '14px' }}>💵 عمولة كاش: {t.commission} جنيه</p>}
+                      {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '14px' }}>عمولة كاش: {t.commission} جنيه</p>}
                       {t.note && <p style={{ color: '#888', fontSize: '14px' }}>{t.note}</p>}
-                      <p style={{ color: '#aaa', fontSize: '13px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</p>
+                      <p style={{ color: '#aaa', fontSize: '13px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}</p>
                     </div>
                     <div style={{ display: 'flex', gap: '8px' }}>
                       <button style={styles.editBtn} onClick={() => setEditingInstapay({ ...t })}>تعديل</button>
@@ -1546,7 +1548,7 @@ async function startShift() {
               const network = getNetworkInfo(sim)
               const isEditing = editingSim === i
               return (
-                <div key={i} style={{ ...styles.card, borderRight: `4px solid ${network?.color || C.blue}` }}>
+                <div key={i} style={{ ...styles.card, boxShadow: `inset -4px 0 0 ${network?.color || C.blue}, var(--shadow-sm)` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                     <label style={{ fontSize: '15px', fontWeight: 'bold', color: C.blue }}>شريحة {i + 1} — محفظة {i + 1}</label>
                     {network && (
@@ -1636,13 +1638,13 @@ const styles = {
   header: {
     background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: '20px 24px',
+    padding: '18px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
     boxShadow: 'var(--shadow-md)',
   },
-  headerName: { fontWeight: '800', fontSize: '18px', margin: 0, letterSpacing: '-0.5px' },
+  headerName: { fontWeight: '800', fontSize: '18px', margin: 0 },
   headerBranch: { fontSize: '13px', opacity: 0.8, margin: '2px 0 0 0', fontWeight: '500' },
   logoutBtn: {
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
@@ -1652,26 +1654,30 @@ const styles = {
     borderRadius: '20px',
     cursor: 'pointer',
     minHeight: '44px',
-    fontSize: '13px',
+    fontSize: '14px',
     fontWeight: '600',
     transition: 'var(--transition)',
   },
   shiftInfoBar: {
-    backgroundColor: 'var(--slate-800)',
-    padding: '14px 20px',
+    backgroundColor: '#1e1b4b',
+    padding: '14px 16px',
     display: 'flex',
     justifyContent: 'space-around',
     alignItems: 'center',
-    borderBottom: '1px solid rgba(255, 255, 255, 0.05)',
+    borderTop: '1px solid rgba(255, 255, 255, 0.08)',
   },
   shiftInfoItem: { textAlign: 'center' },
-  shiftInfoLabel: { color: 'var(--slate-400)', fontSize: '11px', margin: 0, marginBottom: '4px', fontWeight: '600' },
-  shiftInfoValue: { color: C.white, fontSize: '14px', fontWeight: '800', margin: 0 },
+  shiftInfoLabel: { color: 'var(--slate-300)', fontSize: '12px', margin: 0, marginBottom: '4px', fontWeight: '600' },
+  shiftInfoValue: { color: C.white, fontSize: '15px', fontWeight: '800', margin: 0 },
   savedBanner: {
     backgroundColor: 'var(--success-light)',
     textAlign: 'center',
     padding: '10px',
     fontSize: '14px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '8px',
     color: 'var(--success-hover)',
     fontWeight: '700',
     borderBottom: '1.5px solid rgba(16, 185, 129, 0.2)',
@@ -1691,6 +1697,7 @@ const styles = {
   tab: {
     flex: 1,
     padding: '12px 16px',
+    minHeight: '44px',
     border: 'none',
     backgroundColor: 'transparent',
     cursor: 'pointer',
@@ -1707,11 +1714,11 @@ const styles = {
     boxShadow: '0 4px 12px rgba(79, 70, 229, 0.15)',
   },
   content: { padding: '20px 16px', animation: 'fadeInUp 0.4s ease-out' },
-  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', letterSpacing: '-0.5px' },
+  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', lineHeight: 1.4, paddingInlineStart: '12px', borderInlineStart: '4px solid var(--primary)' },
   card: {
     backgroundColor: '#fff',
     borderRadius: 'var(--radius-lg)',
-    padding: '20px',
+    padding: '16px',
     marginBottom: '16px',
     boxShadow: 'var(--shadow-md)',
     border: '1px solid var(--slate-200)',
@@ -1811,7 +1818,7 @@ const styles = {
     right: 0,
     backgroundColor: 'rgba(255, 255, 255, 0.9)',
     backdropFilter: 'blur(12px)',
-    padding: '16px 20px',
+    padding: '12px 16px calc(12px + env(safe-area-inset-bottom, 0px))',
     display: 'flex',
     gap: '12px',
     boxShadow: '0 -4px 20px rgba(0,0,0,0.06)',
@@ -1855,7 +1862,7 @@ const styles = {
     animation: 'fadeInUp 0.6s ease-out',
   },
   startDate: { fontSize: '18px', color: 'var(--slate-500)', fontWeight: '700' },
-  startTime: { fontSize: '44px', color: 'var(--slate-900)', fontWeight: '800', letterSpacing: '-1px' },
+  startTime: { fontSize: '44px', color: 'var(--slate-900)', fontWeight: '800' },
   startBtn: {
     padding: '18px 60px',
     backgroundColor: 'var(--primary)',
@@ -1871,7 +1878,12 @@ const styles = {
   walletTransferBtn: {
     marginTop: '14px',
     width: '100%',
-    padding: '14px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '8px',
+    minHeight: '48px',
+    padding: '12px',
     color: C.white,
     border: 'none',
     borderRadius: 'var(--radius-md)',
@@ -1891,7 +1903,7 @@ const styles = {
     alignItems: 'center',
     boxShadow: 'var(--shadow-lg)',
   },
-  networkName: { color: C.white, fontSize: '22px', fontWeight: '800', margin: '8px 0', letterSpacing: '-0.5px' },
+  networkName: { color: C.white, fontSize: '22px', fontWeight: '800', margin: '8px 0' },
   simNumber: { color: C.white, fontSize: '16px', opacity: 0.9, margin: 0, fontWeight: '700' },
   walletInfoBox: {
     flex: 1,
@@ -1902,7 +1914,7 @@ const styles = {
     boxShadow: 'var(--shadow-sm)',
     border: '1px solid var(--slate-200)',
   },
-  walletInfoLabel: { fontSize: '12px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '700' },
+  walletInfoLabel: { fontSize: '13px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '700' },
   walletInfoValue: { fontSize: '22px', fontWeight: '800', color: 'var(--slate-900)', margin: 0 },
   transferLabel: { display: 'block', fontSize: '14px', color: 'var(--slate-700)', marginBottom: '8px', fontWeight: '700' },
   transferInputLarge: {
@@ -1926,7 +1938,7 @@ const styles = {
     textAlign: 'center',
     boxShadow: 'var(--shadow-sm)',
   },
-  ussdLabel: { fontSize: '12px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '600' },
+  ussdLabel: { fontSize: '13px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '600' },
   ussdCode: { fontSize: '20px', fontWeight: '800', letterSpacing: '2px', fontFamily: 'monospace' },
   transferBtn: {
     padding: '16px 20px',
@@ -1989,5 +2001,5 @@ const styles = {
   },
   transferHistoryRow: { fontSize: '14px', color: 'var(--slate-600)', marginBottom: '4px' },
   transferHistoryVal: { fontWeight: '700', color: 'var(--slate-900)' },
-  deleteTransferBtn: { backgroundColor: 'transparent', border: 'none', cursor: 'pointer', fontSize: '20px', transition: 'var(--transition)' },
+  deleteTransferBtn: { backgroundColor: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--danger)', fontSize: '20px', minWidth: '44px', minHeight: '44px', display: 'grid', placeItems: 'center', borderRadius: 'var(--radius-md)', transition: 'var(--transition)' },
 }

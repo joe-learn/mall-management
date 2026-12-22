@@ -195,3 +195,33 @@ button:hover {
   color: #fff;
   box-shadow: var(--shadow-lg);
 }
+/* ---------- Typography & interaction primitives ---------- */
+:root {
+  --fs-xs: 13px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+  --fs-2xl: 28px;
+}
+button, input, select, textarea { font: inherit; }
+button, a, [role="button"] {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+#root button:not(:disabled):active { filter: brightness(0.94); }
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 4px var(--primary-light);
+}
+input { font-variant-numeric: tabular-nums; }
+input::placeholder, textarea::placeholder { color: var(--slate-400); }
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.app-tabs { scrollbar-width: none; -ms-overflow-style: none; }
+.app-tabs::-webkit-scrollbar { display: none; }
+.app-tabs > button { flex-shrink: 0 !important; min-width: max-content; }

@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBackHandler } from '../navigation/backStack'
+import StatusLabel from '../components/StatusLabel'
+import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
 
 const C = {
   blue: 'var(--primary)',
@@ -107,29 +109,29 @@ export default function BranchManagerDashboard() {
           <div style={{ textAlign: 'right' }}>
             <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '16px', margin: 0 }}>{shift.users?.name}</p>
             <p style={{ color: '#fff', fontSize: '12px', opacity: 0.8, margin: 0 }}>
-              {shift.date} | {shift.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-              {shift.end_time ? ' ← ' + new Date(shift.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
+              {shift.date} | {shift.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
+              {shift.end_time ? ' ← ' + new Date(shift.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
             </p>
           </div>
         </div>
 
-        <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee', borderRadius: 0, margin: 0 }}>
+        <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee', margin: '16px 16px 0' }}>
           <p style={styles.profitLabel}>صافي الربح</p>
           <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-            {profit?.toLocaleString('ar-EG')} جنيه
+            {profit?.toLocaleString('en-US')} جنيه
           </p>
         </div>
 
-        <div style={{ display: 'flex', overflowX: 'auto', backgroundColor: C.white, borderBottom: `3px solid ${C.blue}` }}>
+        <div className="app-tabs" style={{ ...styles.tabs, marginTop: '16px' }}>
           {detailTabs.map(t => (
             <button key={t.key} onClick={() => setDetailsTab(t.key)}
-              style={{ padding: '14px 16px', border: 'none', backgroundColor: detailsTab === t.key ? C.blue : 'transparent', color: detailsTab === t.key ? '#fff' : '#666', cursor: 'pointer', fontSize: '13px', whiteSpace: 'nowrap', fontWeight: 'bold' }}>
+              style={{ ...styles.tab, ...(detailsTab === t.key ? styles.activeTab : {}) }}>
               {t.label}
             </button>
           ))}
         </div>
 
-        <div style={{ padding: '16px' }}>
+        <div key={detailsTab} style={{ padding: '16px', animation: 'fadeInUp 0.35s ease-out' }}>
           {detailsTab === 'fawry' && (
             <div>
               <h3 style={styles.sectionTitle}>الفوري</h3>
@@ -163,7 +165,7 @@ export default function BranchManagerDashboard() {
               {movements.map((m, i) => (
                 <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${m.type === 'in' ? C.green : C.red}` }}>
                   <p style={{ fontWeight: 'bold', color: m.type === 'in' ? C.green : C.red }}>
-                    {m.type === 'in' ? '⬇️ داخل' : '⬆️ خارج'} — {m.amount} جنيه
+                    {m.type === 'in' ? <><ArrowDownIcon /> داخل</> : <><ArrowUpIcon /> خارج</>} — {m.amount} جنيه
                   </p>
                   {m.description && <p style={{ color: '#666', fontSize: '13px' }}>{m.description}</p>}
                 </div>
@@ -201,16 +203,16 @@ export default function BranchManagerDashboard() {
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <p style={{ color: '#666' }}>إجمالي التحويلات</p>
                     <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '20px' }}>
-                      {transfers.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {transfers.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                 </div>
               )}
               {transfers.map((t, i) => (
                 <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${C.blue}` }}>
-                  <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '16px' }}>{Number(t.amount).toLocaleString('ar-EG')} جنيه</p>
+                  <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '16px' }}>{Number(t.amount).toLocaleString('en-US')} جنيه</p>
                   <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
-                  <p style={{ color: '#aaa', fontSize: '12px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</p>
+                  <p style={{ color: '#aaa', fontSize: '12px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}</p>
                 </div>
               ))}
             </div>
@@ -225,13 +227,13 @@ export default function BranchManagerDashboard() {
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <p style={{ color: '#666' }}>إجمالي الاستقبال</p>
                     <p style={{ fontWeight: 'bold', color: C.green, fontSize: '20px' }}>
-                      {instapay.filter(t => t.type !== 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {instapay.filter(t => t.type !== 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px' }}>
                     <p style={{ color: '#666' }}>إجمالي الإرسال</p>
                     <p style={{ fontWeight: 'bold', color: C.red, fontSize: '20px' }}>
-                      {instapay.filter(t => t.type === 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {instapay.filter(t => t.type === 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', borderTop: '1px solid #ccc', paddingTop: '8px' }}>
@@ -240,7 +242,7 @@ export default function BranchManagerDashboard() {
                       const net = instapay.reduce((s, t) => s + (t.type === 'out' ? -Number(t.amount) : Number(t.amount)), 0);
                       return (
                         <p style={{ fontWeight: 'bold', color: net >= 0 ? C.green : C.red, fontSize: '20px' }}>
-                          {net.toLocaleString('ar-EG')} جنيه
+                          {net.toLocaleString('en-US')} جنيه
                         </p>
                       );
                     })()}
@@ -252,11 +254,11 @@ export default function BranchManagerDashboard() {
                 return (
                   <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${isOut ? C.red : C.green}` }}>
                     <p style={{ fontWeight: 'bold', color: isOut ? C.red : C.green, fontSize: '16px' }}>
-                      {isOut ? '⬆️ إرسال' : '⬇️ استقبال'} — {Number(t.amount).toLocaleString('ar-EG')} جنيه
+                      {isOut ? <><ArrowUpIcon /> إرسال</> : <><ArrowDownIcon /> استقبال</>} — {Number(t.amount).toLocaleString('en-US')} جنيه
                     </p>
                     {t.sender_name && <p style={{ color: '#555', fontSize: '13px' }}>{isOut ? 'إلى:' : 'من:'} {t.sender_name}</p>}
                     {t.phone && <p style={{ color: '#555', fontSize: '13px' }}>رقم: {t.phone}</p>}
-                    {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '13px' }}>💵 عمولة كاش: {t.commission} جنيه</p>}
+                    {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '13px' }}>عمولة كاش: {t.commission} جنيه</p>}
                   </div>
                 );
               })}
@@ -267,7 +269,7 @@ export default function BranchManagerDashboard() {
             <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee' }}>
               <p style={styles.profitLabel}>صافي الربح</p>
               <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-                {profit?.toLocaleString('ar-EG')} جنيه
+                {profit?.toLocaleString('en-US')} جنيه
               </p>
             </div>
           )}
@@ -298,14 +300,14 @@ export default function BranchManagerDashboard() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 'bold', fontSize: '16px' }}>{s.users?.name}</span>
                 <span style={{ fontSize: '13px', fontWeight: 'bold', color: s.status === 'open' ? C.green : C.red }}>
-                  {s.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
+                  <StatusLabel open={s.status === 'open'} />
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px' }}>
                 <p style={{ color: '#888', fontSize: '13px' }}>{s.date}</p>
                 <p style={{ color: '#888', fontSize: '13px' }}>
-                  {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-                  {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
+                  {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
+                  {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
                 </p>
               </div>
               <p style={{ fontSize: '12px', color: '#aaa', marginTop: '2px' }}>وردية رقم {s.shift_number || 1}</p>
@@ -320,7 +322,7 @@ export default function BranchManagerDashboard() {
                   await supabase.from('shifts').update({ status: 'closed', end_time: new Date().toISOString() }).eq('id', s.id)
                   fetchBranchShifts()
                 }}>
-                🔒 إغلاق الوردية
+                إغلاق الوردية
               </button>
             )}
           </div>
@@ -343,7 +345,7 @@ const styles = {
   header: {
     background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: '20px 24px',
+    padding: '18px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -357,11 +359,38 @@ const styles = {
     borderRadius: '20px',
     cursor: 'pointer',
     minHeight: '44px',
-    fontSize: '13px',
+    fontSize: '14px',
     fontWeight: '600',
     transition: 'var(--transition)',
   },
-  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', letterSpacing: '-0.5px' },
+  tabs: {
+    display: 'flex',
+    overflowX: 'auto',
+    backgroundColor: '#fff',
+    borderBottom: '1px solid var(--slate-200)',
+    padding: '6px',
+    gap: '6px',
+  },
+  tab: {
+    flex: 1,
+    padding: '12px 16px',
+    minHeight: '44px',
+    border: 'none',
+    backgroundColor: 'transparent',
+    cursor: 'pointer',
+    fontSize: '14px',
+    whiteSpace: 'nowrap',
+    color: 'var(--slate-500)',
+    fontWeight: '700',
+    borderRadius: 'var(--radius-md)',
+    transition: 'var(--transition)',
+  },
+  activeTab: {
+    color: '#fff',
+    backgroundColor: 'var(--primary)',
+    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.15)',
+  },
+  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', lineHeight: 1.4, paddingInlineStart: '12px', borderInlineStart: '4px solid var(--primary)' },
   shiftCard: {
     backgroundColor: '#fff',
     borderRadius: 'var(--radius-md)',
@@ -388,7 +417,7 @@ const styles = {
     padding: '10px',
     border: '1px solid var(--slate-200)',
   },
-  detailLabel: { fontSize: '11px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '600' },
+  detailLabel: { fontSize: '12px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '600' },
   detailValue: { fontSize: '18px', fontWeight: '800', color: 'var(--slate-900)' },
   profitCard: {
     borderRadius: 'var(--radius-lg)',
@@ -399,5 +428,5 @@ const styles = {
     border: '1px solid var(--slate-200)',
   },
   profitLabel: { fontSize: '14px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '600' },
-  profitAmount: { fontSize: '32px', fontWeight: '800', letterSpacing: '-0.5px' },
+  profitAmount: { fontSize: '32px', fontWeight: '800' },
 }

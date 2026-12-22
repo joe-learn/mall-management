@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { manageStaff } from '../staffApi'
 import { useBackHandler } from '../navigation/backStack'
+import StatusLabel from '../components/StatusLabel'
+import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
 import { useAuth } from '../context/AuthContext'
 
 const C = {
@@ -180,22 +182,22 @@ export default function AdminDashboard() {
           <div style={{ textAlign: 'right' }}>
             <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '16px', margin: 0 }}>{shift.users?.name}</p>
             <p style={{ color: '#fff', fontSize: '12px', opacity: 0.8, margin: 0 }}>
-              {shift.date} | {shift.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-              {shift.end_time ? ' ← ' + new Date(shift.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
+              {shift.date} | {shift.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
+              {shift.end_time ? ' ← ' + new Date(shift.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
             </p>
           </div>
         </div>
 
         {/* الربح في الأعلى */}
-        <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee', margin: '0', borderRadius: '0' }}>
+        <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee', margin: '16px 16px 0', borderRadius: 'var(--radius-lg)' }}>
           <p style={styles.profitLabel}>صافي الربح</p>
           <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-            <span dir="ltr">{profit?.toLocaleString('ar-EG')}</span> جنيه
+            <span dir="ltr">{profit?.toLocaleString('en-US')}</span> جنيه
           </p>
         </div>
 
         {/* تبويبات التفاصيل */}
-        <div style={{ ...styles.tabs, overflowX: 'auto' }}>
+        <div className="app-tabs" style={{ ...styles.tabs, overflowX: 'auto', marginTop: '16px' }}>
           {detailTabs.map(t => (
             <button key={t.key} onClick={() => setDetailsTab(t.key)}
               style={{ ...styles.tab, ...(detailsTab === t.key ? styles.activeTab : {}), whiteSpace: 'nowrap', fontSize: '13px' }}>
@@ -204,7 +206,7 @@ export default function AdminDashboard() {
           ))}
         </div>
 
-        <div style={styles.content}>
+        <div key={detailsTab} style={styles.content}>
 
           {/* الفوري */}
           {detailsTab === 'fawry' && (
@@ -241,7 +243,7 @@ export default function AdminDashboard() {
                 <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${m.type === 'in' ? C.green : C.red}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <p style={{ fontWeight: 'bold', color: m.type === 'in' ? C.green : C.red }}>
-                      {m.type === 'in' ? '⬇️ داخل' : '⬆️ خارج'} — {m.amount} جنيه
+                      {m.type === 'in' ? <><ArrowDownIcon /> داخل</> : <><ArrowUpIcon /> خارج</>} — {m.amount} جنيه
                     </p>
                   </div>
                   {m.description && <p style={{ color: '#666', fontSize: '13px' }}>{m.description}</p>}
@@ -298,7 +300,7 @@ export default function AdminDashboard() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <p style={{ color: '#666', fontSize: '14px' }}>إجمالي التحويلات</p>
                     <p style={{ fontSize: '22px', fontWeight: 'bold', color: C.blue }}>
-                      {transfers.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {transfers.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                 </div>
@@ -307,13 +309,13 @@ export default function AdminDashboard() {
               {transfers.map((t, i) => (
                 <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${C.blue}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '16px' }}>{Number(t.amount).toLocaleString('ar-EG')} جنيه</p>
+                    <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '16px' }}>{Number(t.amount).toLocaleString('en-US')} جنيه</p>
                     <span style={{ backgroundColor: C.blue, color: '#fff', padding: '2px 8px', borderRadius: '12px', fontSize: '12px' }}>{t.network}</span>
                   </div>
                   <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
                   <p style={{ color: '#888', fontSize: '12px' }}>من: {t.from_number}</p>
                   <p style={{ color: '#aaa', fontSize: '12px' }}>
-                    {new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                    {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
                   </p>
                 </div>
               ))}
@@ -331,13 +333,13 @@ export default function AdminDashboard() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <p style={{ color: '#666', fontSize: '14px' }}>إجمالي الاستقبال</p>
                     <p style={{ fontSize: '20px', fontWeight: 'bold', color: C.green }}>
-                      {instapay.filter(t => t.type !== 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {instapay.filter(t => t.type !== 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
                     <p style={{ color: '#666', fontSize: '14px' }}>إجمالي الإرسال</p>
                     <p style={{ fontSize: '20px', fontWeight: 'bold', color: C.red }}>
-                      {instapay.filter(t => t.type === 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('ar-EG')} جنيه
+                      {instapay.filter(t => t.type === 'out').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', borderTop: '1px solid #ccc', paddingTop: '8px' }}>
@@ -346,7 +348,7 @@ export default function AdminDashboard() {
                       const net = instapay.reduce((s, t) => s + (t.type === 'out' ? -Number(t.amount) : Number(t.amount)), 0);
                       return (
                         <p style={{ fontSize: '20px', fontWeight: 'bold', color: net >= 0 ? C.green : C.red }}>
-                          {net.toLocaleString('ar-EG')} جنيه
+                          {net.toLocaleString('en-US')} جنيه
                         </p>
                       );
                     })()}
@@ -359,14 +361,14 @@ export default function AdminDashboard() {
                 return (
                   <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${isOut ? C.red : C.green}` }}>
                     <p style={{ fontWeight: 'bold', color: isOut ? C.red : C.green, fontSize: '16px' }}>
-                      {isOut ? '⬆️ إرسال' : '⬇️ استقبال'} — {Number(t.amount).toLocaleString('ar-EG')} جنيه
+                      {isOut ? <><ArrowUpIcon /> إرسال</> : <><ArrowDownIcon /> استقبال</>} — {Number(t.amount).toLocaleString('en-US')} جنيه
                     </p>
                     {t.sender_name && <p style={{ color: '#555', fontSize: '13px' }}>{isOut ? 'إلى:' : 'من:'} {t.sender_name}</p>}
                     {t.phone && <p style={{ color: '#555', fontSize: '13px' }}>رقم: {t.phone}</p>}
-                    {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '13px' }}>💵 عمولة كاش: {t.commission} جنيه</p>}
+                    {t.commission > 0 && <p style={{ color: '#2e7d32', fontWeight: 'bold', fontSize: '13px' }}>عمولة كاش: {t.commission} جنيه</p>}
                     {t.note && <p style={{ color: '#888', fontSize: '13px' }}>{t.note}</p>}
                     <p style={{ color: '#aaa', fontSize: '12px' }}>
-                      {new Date(t.created_at).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+                      {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
                     </p>
                   </div>
                 );
@@ -385,33 +387,33 @@ export default function AdminDashboard() {
                 {fawry.map((m, i) => (
                   <div key={i} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>{m.machine_name} (بداية)</span>
-                    <span style={styles.profitRowValue}>{Number(m.opening).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(m.opening).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 {fawry.map((m, i) => Number(m.additions) > 0 && (
                   <div key={`add-${i}`} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>{m.machine_name} (إضافة)</span>
-                    <span style={styles.profitRowValue}>{Number(m.additions).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(m.additions).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 <div style={styles.profitRow}>
                   <span style={styles.profitRowLabel}>الدرج (بداية)</span>
-                  <span style={styles.profitRowValue}>{Number(drawer?.opening || 0).toLocaleString('ar-EG')}</span>
+                  <span style={styles.profitRowValue}>{Number(drawer?.opening || 0).toLocaleString('en-US')}</span>
                 </div>
                 {wallets.map((w, i) => (
                   <div key={i} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>{w.wallet_name} (بداية)</span>
-                    <span style={styles.profitRowValue}>{Number(w.opening).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(w.opening).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 <div style={styles.profitRow}>
                   <span style={styles.profitRowLabel}>Instapay (بداية)</span>
-                  <span style={styles.profitRowValue}>{Number(instagram?.opening || 0).toLocaleString('ar-EG')}</span>
+                  <span style={styles.profitRowValue}>{Number(instagram?.opening || 0).toLocaleString('en-US')}</span>
                 </div>
                 {movements.filter(m => m.type === 'in').map((m, i) => (
                   <div key={i} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>داخل الدرج</span>
-                    <span style={styles.profitRowValue}>{Number(m.amount).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(m.amount).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 <div style={{ ...styles.profitRow, borderTop: '2px solid #eee', paddingTop: '8px', marginTop: '4px' }}>
@@ -424,7 +426,7 @@ export default function AdminDashboard() {
                       wallets.forEach(w => { t += Number(w.opening || 0) })
                       t += Number(instagram?.opening || 0)
                       movements.filter(m => m.type === 'in').forEach(m => { t += Number(m.amount || 0) })
-                      return t.toLocaleString('ar-EG')
+                      return t.toLocaleString('en-US')
                     })()} جنيه
                   </span>
                 </div>
@@ -436,33 +438,33 @@ export default function AdminDashboard() {
                 {fawry.map((m, i) => (
                   <div key={i} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>{m.machine_name} (نهاية)</span>
-                    <span style={styles.profitRowValue}>{Number(m.closing).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(m.closing).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 {fawry.map((m, i) => Number(m.collections) > 0 && (
                   <div key={`col-${i}`} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>{m.machine_name} (تحصيل)</span>
-                    <span style={styles.profitRowValue}>{Number(m.collections).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(m.collections).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 <div style={styles.profitRow}>
                   <span style={styles.profitRowLabel}>الدرج (نهاية)</span>
-                  <span style={styles.profitRowValue}>{Number(drawer?.closing || 0).toLocaleString('ar-EG')}</span>
+                  <span style={styles.profitRowValue}>{Number(drawer?.closing || 0).toLocaleString('en-US')}</span>
                 </div>
                 {wallets.map((w, i) => (
                   <div key={i} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>{w.wallet_name} (نهاية)</span>
-                    <span style={styles.profitRowValue}>{Number(w.closing).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(w.closing).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 <div style={styles.profitRow}>
                   <span style={styles.profitRowLabel}>Instapay (نهاية)</span>
-                  <span style={styles.profitRowValue}>{Number(instagram?.closing || 0).toLocaleString('ar-EG')}</span>
+                  <span style={styles.profitRowValue}>{Number(instagram?.closing || 0).toLocaleString('en-US')}</span>
                 </div>
                 {movements.filter(m => m.type === 'out').map((m, i) => (
                   <div key={i} style={styles.profitRow}>
                     <span style={styles.profitRowLabel}>خارج الدرج</span>
-                    <span style={styles.profitRowValue}>{Number(m.amount).toLocaleString('ar-EG')}</span>
+                    <span style={styles.profitRowValue}>{Number(m.amount).toLocaleString('en-US')}</span>
                   </div>
                 ))}
                 <div style={{ ...styles.profitRow, borderTop: '2px solid #eee', paddingTop: '8px', marginTop: '4px' }}>
@@ -475,7 +477,7 @@ export default function AdminDashboard() {
                       wallets.forEach(w => { t += Number(w.closing || 0) })
                       t += Number(instagram?.closing || 0)
                       movements.filter(m => m.type === 'out').forEach(m => { t += Number(m.amount || 0) })
-                      return t.toLocaleString('ar-EG')
+                      return t.toLocaleString('en-US')
                     })()} جنيه
                   </span>
                 </div>
@@ -485,7 +487,7 @@ export default function AdminDashboard() {
               <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee' }}>
                 <p style={styles.profitLabel}>صافي الربح</p>
                 <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-                  <span dir="ltr">{profit?.toLocaleString('ar-EG')}</span> جنيه
+                  <span dir="ltr">{profit?.toLocaleString('en-US')}</span> جنيه
                 </p>
               </div>
             </div>
@@ -525,7 +527,7 @@ export default function AdminDashboard() {
         <p style={styles.headerTitle}>لوحة الأدمن</p>
       </div>
 
-      <div style={styles.tabs}>
+      <div className="app-tabs" style={styles.tabs}>
         {[{ key: 'branches', label: 'الفروع' }, { key: 'employees', label: 'الموظفين' }].map(t => (
           <button key={t.key} onClick={() => setActiveTab(t.key)}
             style={{ ...styles.tab, ...(activeTab === t.key ? styles.activeTab : {}) }}>
@@ -557,14 +559,14 @@ export default function AdminDashboard() {
                       <div style={styles.shiftRow}>
                         <span style={styles.shiftName}>{s.users?.name}</span>
                         <span style={{ ...styles.shiftStatus, color: s.status === 'open' ? C.green : C.red }}>
-                          {s.status === 'open' ? '🟢 مفتوحة' : '🔴 مغلقة'}
+                          <StatusLabel open={s.status === 'open'} />
                         </span>
                       </div>
                       <div style={styles.shiftRow}>
                         <p style={styles.shiftDate}>{s.date}</p>
                         <p style={styles.shiftDate}>
-                          {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ''}
-                          {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
+                          {s.start_time ? new Date(s.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
+                          {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
                         </p>
                       </div>
                       <p style={{ fontSize: '12px', color: '#aaa', marginTop: '4px' }}>
@@ -583,7 +585,7 @@ export default function AdminDashboard() {
                             .eq('id', s.id)
                           fetchShifts(selectedBranch)
                         }}>
-                        🔒 إغلاق الوردية
+                        إغلاق الوردية
                       </button>
                     )}
                   </div>
@@ -688,13 +690,13 @@ const styles = {
   header: {
     background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: '20px 24px',
+    padding: '18px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
     boxShadow: 'var(--shadow-md)',
   },
-  headerTitle: { fontWeight: '800', fontSize: '20px', color: C.white, letterSpacing: '-0.5px' },
+  headerTitle: { fontWeight: '800', fontSize: '20px', color: C.white },
   logoutBtn: {
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
     border: '1px solid rgba(255, 255, 255, 0.2)',
@@ -703,7 +705,7 @@ const styles = {
     borderRadius: '20px',
     cursor: 'pointer',
     minHeight: '44px',
-    fontSize: '13px',
+    fontSize: '14px',
     fontWeight: '600',
     transition: 'var(--transition)',
   },
@@ -717,6 +719,7 @@ const styles = {
   tab: {
     flex: 1,
     padding: '12px 16px',
+    minHeight: '44px',
     border: 'none',
     backgroundColor: 'transparent',
     cursor: 'pointer',
@@ -732,7 +735,7 @@ const styles = {
     boxShadow: '0 4px 12px rgba(79, 70, 229, 0.15)',
   },
   content: { padding: '20px 16px', animation: 'fadeInUp 0.4s ease-out' },
-  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', letterSpacing: '-0.5px' },
+  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', lineHeight: 1.4, paddingInlineStart: '12px', borderInlineStart: '4px solid var(--primary)' },
   branchGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' },
   branchBtn: {
     padding: '20px',
@@ -780,11 +783,11 @@ const styles = {
     border: '1px solid var(--slate-200)',
   },
   profitLabel: { fontSize: '14px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '600' },
-  profitAmount: { fontSize: '32px', fontWeight: '800', letterSpacing: '-0.5px' },
+  profitAmount: { fontSize: '32px', fontWeight: '800' },
   card: {
     backgroundColor: '#fff',
     borderRadius: 'var(--radius-lg)',
-    padding: '20px',
+    padding: '16px',
     marginBottom: '16px',
     display: 'flex',
     flexDirection: 'column',
@@ -888,7 +891,7 @@ const styles = {
     padding: '10px',
     border: '1px solid var(--slate-200)',
   },
-  detailLabel: { fontSize: '11px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '600' },
+  detailLabel: { fontSize: '12px', color: 'var(--slate-500)', marginBottom: '4px', fontWeight: '600' },
   detailValue: { fontSize: '18px', fontWeight: '800', color: 'var(--slate-900)' },
   profitRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--slate-100)' },
   profitRowLabel: { fontSize: '13px', color: 'var(--slate-600)', fontWeight: '600' },
