@@ -6,6 +6,9 @@ import StatusLabel from '../components/StatusLabel'
 import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
 import { useAuth } from '../context/AuthContext'
 import { buildShiftsCsv, downloadCsv } from '../utils/exportCsv'
+import NumericInput from '../components/NumericInput'
+import { formatCommissionRule } from '../utils/numbers'
+import { roundMoney } from '../smsParser'
 
 const C = {
   blue: 'var(--primary)',
@@ -123,9 +126,19 @@ export default function AdminDashboard() {
   async function saveEditBranch() {
     const name = editingBranch.name.trim()
     if (!name) { alert('اكتب اسم الفرع'); return }
+    const sendVal = Math.max(0, Number(editingBranch.send_commission_value) || 0)
+    const sendMin = Math.max(0, Number(editingBranch.send_commission_min) || 0)
+    const recvVal = Math.max(0, Number(editingBranch.receive_commission_value) || 0)
+    const recvMin = Math.max(0, Number(editingBranch.receive_commission_min) || 0)
     const { error } = await supabase.from('branches').update({
       name,
       location: (editingBranch.location || '').trim() || null,
+      send_commission_type: editingBranch.send_commission_type === 'fixed' ? 'fixed' : 'percent',
+      send_commission_value: roundMoney(sendVal),
+      send_commission_min: roundMoney(sendMin),
+      receive_commission_type: editingBranch.receive_commission_type === 'fixed' ? 'fixed' : 'percent',
+      receive_commission_value: roundMoney(recvVal),
+      receive_commission_min: roundMoney(recvMin),
     }).eq('id', editingBranch.id)
     if (error) { alert('تعذر تعديل الفرع: ' + error.message); return }
     setEditingBranch(null)
@@ -211,6 +224,7 @@ export default function AdminDashboard() {
       instagram: data.instagram || null,
       transfers: data.transfers || [],
       instapay: data.instapay || [],
+      summary: data.summary || null,
     })
   }
 
@@ -434,6 +448,12 @@ export default function AdminDashboard() {
                     </div>
                     <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
                     <p style={{ color: '#888', fontSize: '12px' }}>من: {t.from_number}</p>
+                    {Number(t.commission) > 0 && (
+                      <p style={{ color: C.green, fontWeight: '700', fontSize: '12px' }}>العمولة: {Number(t.commission).toLocaleString('en-US')} جنيه</p>
+                    )}
+                    {Number(t.service_fee) > 0 && (
+                      <p style={{ color: C.red, fontWeight: '700', fontSize: '12px' }}>مصاريف الخدمة: {Number(t.service_fee).toLocaleString('en-US')} جنيه</p>
+                    )}
                     {t.sms_body && <p style={{ color: '#64748b', fontSize: '12px', marginTop: '4px', backgroundColor: '#f8fafc', padding: '6px 8px', borderRadius: '6px' }}>{t.sms_body}</p>}
                     <p style={{ color: '#aaa', fontSize: '12px' }}>
                       {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
@@ -605,6 +625,40 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
+              {/* ملخص العمولات ومصاريف الشبكة */}
+              {(() => {
+                const trComm = roundMoney(shiftDetails.summary?.transfers_commission_total || 0)
+                const ipComm = roundMoney(shiftDetails.summary?.instapay_commission_total || 0)
+                const svcFees = roundMoney(shiftDetails.summary?.transfers_service_fee_total || 0)
+                const expectedNet = roundMoney(trComm + ipComm - svcFees)
+                const diff = roundMoney(Number(profit || 0) - expectedNet)
+                return (
+                  <div style={styles.detailCard}>
+                    <p style={{ fontWeight: 'bold', color: C.blue, marginBottom: '10px' }}>ملخص العمولات ومصاريف الشبكة</p>
+                    <div style={styles.profitRow}>
+                      <span style={styles.profitRowLabel}>عمولات التحويلات</span>
+                      <span style={{ ...styles.profitRowValue, color: C.green }} dir="ltr">{trComm.toLocaleString('en-US')} ج</span>
+                    </div>
+                    <div style={styles.profitRow}>
+                      <span style={styles.profitRowLabel}>عمولات Instapay</span>
+                      <span style={{ ...styles.profitRowValue, color: C.green }} dir="ltr">{ipComm.toLocaleString('en-US')} ج</span>
+                    </div>
+                    <div style={styles.profitRow}>
+                      <span style={styles.profitRowLabel}>مصاريف الخدمة (الشبكة)</span>
+                      <span style={{ ...styles.profitRowValue, color: C.red }} dir="ltr">{svcFees.toLocaleString('en-US')} ج</span>
+                    </div>
+                    <div style={{ ...styles.profitRow, borderTop: '1px solid #eee', paddingTop: '8px', marginTop: '4px' }}>
+                      <span style={{ fontWeight: '700', color: 'var(--slate-700)' }}>صافي العمولات المتوقعة</span>
+                      <span style={{ fontWeight: '800', color: C.blue }} dir="ltr">{expectedNet.toLocaleString('en-US')} ج</span>
+                    </div>
+                    <div style={styles.profitRow}>
+                      <span style={{ fontWeight: '700', color: 'var(--slate-700)' }}>الفرق عن صافي الربح الفعلي</span>
+                      <span style={{ fontWeight: '800', color: diff >= 0 ? C.green : C.red }} dir="ltr">{diff.toLocaleString('en-US')} ج</span>
+                    </div>
+                  </div>
+                )
+              })()}
+
               {/* الربح النهائي */}
               <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee' }}>
                 <p style={styles.profitLabel}>صافي الربح</p>
@@ -696,6 +750,46 @@ export default function AdminDashboard() {
                               onChange={e => setEditingBranch({ ...editingBranch, name: e.target.value })} />
                             <input style={styles.input} placeholder="الموقع (اختياري)" value={editingBranch.location || ''}
                               onChange={e => setEditingBranch({ ...editingBranch, location: e.target.value })} />
+                            <div style={{ backgroundColor: '#f8fafc', border: '1px solid var(--slate-200)', borderRadius: '10px', padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <p style={{ margin: 0, fontWeight: '700', fontSize: '13px', color: 'var(--slate-700)' }}>إعدادات عمولة الإرسال</p>
+                              <div style={{ display: 'flex', gap: '6px' }}>
+                                <select style={{ ...styles.input, flex: 1, padding: '8px', fontSize: '13px' }}
+                                  value={editingBranch.send_commission_type || 'percent'}
+                                  onChange={e => setEditingBranch({ ...editingBranch, send_commission_type: e.target.value })}>
+                                  <option value="percent">نسبة مئوية %</option>
+                                  <option value="fixed">مبلغ ثابت ج</option>
+                                </select>
+                                <NumericInput style={{ ...styles.input, flex: 1, padding: '8px', fontSize: '13px' }}
+                                  placeholder="القيمة"
+                                  value={editingBranch.send_commission_value ?? 0}
+                                  onValueChange={val => setEditingBranch({ ...editingBranch, send_commission_value: val })} />
+                                {(editingBranch.send_commission_type || 'percent') === 'percent' && (
+                                  <NumericInput style={{ ...styles.input, flex: 1, padding: '8px', fontSize: '13px' }}
+                                    placeholder="حد أدنى ج"
+                                    value={editingBranch.send_commission_min ?? 0}
+                                    onValueChange={val => setEditingBranch({ ...editingBranch, send_commission_min: val })} />
+                                )}
+                              </div>
+                              <p style={{ margin: '4px 0 0', fontWeight: '700', fontSize: '13px', color: 'var(--slate-700)' }}>إعدادات عمولة الاستقبال</p>
+                              <div style={{ display: 'flex', gap: '6px' }}>
+                                <select style={{ ...styles.input, flex: 1, padding: '8px', fontSize: '13px' }}
+                                  value={editingBranch.receive_commission_type || 'percent'}
+                                  onChange={e => setEditingBranch({ ...editingBranch, receive_commission_type: e.target.value })}>
+                                  <option value="percent">نسبة مئوية %</option>
+                                  <option value="fixed">مبلغ ثابت ج</option>
+                                </select>
+                                <NumericInput style={{ ...styles.input, flex: 1, padding: '8px', fontSize: '13px' }}
+                                  placeholder="القيمة"
+                                  value={editingBranch.receive_commission_value ?? 0}
+                                  onValueChange={val => setEditingBranch({ ...editingBranch, receive_commission_value: val })} />
+                                {(editingBranch.receive_commission_type || 'percent') === 'percent' && (
+                                  <NumericInput style={{ ...styles.input, flex: 1, padding: '8px', fontSize: '13px' }}
+                                    placeholder="حد أدنى ج"
+                                    value={editingBranch.receive_commission_min ?? 0}
+                                    onValueChange={val => setEditingBranch({ ...editingBranch, receive_commission_min: val })} />
+                                )}
+                              </div>
+                            </div>
                             <div style={{ display: 'flex', gap: '8px' }}>
                               <button style={styles.saveEditBtn} className="shimmer-btn" onClick={saveEditBranch}>حفظ</button>
                               <button style={styles.cancelBtn} onClick={() => setEditingBranch(null)}>إلغاء</button>
@@ -706,6 +800,11 @@ export default function AdminDashboard() {
                             <div>
                               <p style={{ fontWeight: '700', fontSize: '14px', margin: 0 }}>{b.name}</p>
                               {b.location && <p style={{ fontSize: '12px', color: 'var(--slate-500)', margin: 0 }}>{b.location}</p>}
+                              <p style={{ fontSize: '12px', color: 'var(--primary)', margin: '2px 0 0', fontWeight: '600' }}>
+                                {(Number(b.send_commission_value) > 0 || Number(b.receive_commission_value) > 0)
+                                  ? `الإرسال: ${formatCommissionRule(b, 'send')} • الاستقبال: ${formatCommissionRule(b, 'receive')}`
+                                  : 'العمولات: غير محددة (0)'}
+                              </p>
                             </div>
                             <button style={styles.editBtn} onClick={() => setEditingBranch({ ...b })}>تعديل</button>
                           </div>
@@ -769,12 +868,12 @@ export default function AdminDashboard() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <div>
                   <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>من تاريخ</label>
-                  <input style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} type="date" value={dateFrom}
+                  <input style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} type="date" lang="en" dir="ltr" value={dateFrom}
                     onChange={e => setDateFrom(e.target.value)} />
                 </div>
                 <div>
                   <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>إلى تاريخ</label>
-                  <input style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} type="date" value={dateTo}
+                  <input style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} type="date" lang="en" dir="ltr" value={dateTo}
                     onChange={e => setDateTo(e.target.value)} />
                 </div>
               </div>
@@ -1085,7 +1184,7 @@ const styles = {
   header: {
     background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: '18px 16px',
+    padding: 'max(18px, env(safe-area-inset-top)) 16px 18px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',

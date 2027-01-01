@@ -5,6 +5,7 @@ import { useBackHandler } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
 import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
 import { buildShiftsCsv, downloadCsv } from '../utils/exportCsv'
+import { roundMoney } from '../smsParser'
 
 const C = {
   blue: 'var(--primary)',
@@ -91,6 +92,7 @@ export default function BranchManagerDashboard() {
       instagram: data.instagram || null,
       transfers: data.transfers || [],
       instapay: data.instapay || [],
+      summary: data.summary || null,
     })
   }
 
@@ -247,6 +249,12 @@ export default function BranchManagerDashboard() {
                       <span style={{ backgroundColor: st.bg, color: st.color, padding: '2px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: '700' }}>{st.label}</span>
                     </div>
                     <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
+                    {Number(t.commission) > 0 && (
+                      <p style={{ color: C.green, fontWeight: '700', fontSize: '12px' }}>العمولة: {Number(t.commission).toLocaleString('en-US')} جنيه</p>
+                    )}
+                    {Number(t.service_fee) > 0 && (
+                      <p style={{ color: C.red, fontWeight: '700', fontSize: '12px' }}>مصاريف الخدمة: {Number(t.service_fee).toLocaleString('en-US')} جنيه</p>
+                    )}
                     <p style={{ color: '#aaa', fontSize: '12px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}</p>
                   </div>
                 )
@@ -301,14 +309,46 @@ export default function BranchManagerDashboard() {
             </div>
           )}
 
-          {detailsTab === 'profit' && (
-            <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee' }}>
-              <p style={styles.profitLabel}>صافي الربح</p>
-              <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
-                {profit?.toLocaleString('en-US')} جنيه
-              </p>
-            </div>
-          )}
+          {detailsTab === 'profit' && (() => {
+            const trComm = roundMoney(shiftDetails.summary?.transfers_commission_total || 0)
+            const ipComm = roundMoney(shiftDetails.summary?.instapay_commission_total || 0)
+            const svcFees = roundMoney(shiftDetails.summary?.transfers_service_fee_total || 0)
+            const expectedNet = roundMoney(trComm + ipComm - svcFees)
+            const diff = roundMoney(Number(profit || 0) - expectedNet)
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={styles.detailCard}>
+                  <p style={{ fontWeight: 'bold', color: C.blue, marginBottom: '10px' }}>ملخص العمولات ومصاريف الشبكة</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '6px' }}>
+                    <span style={{ color: '#64748b' }}>عمولات التحويلات</span>
+                    <span style={{ fontWeight: '700', color: C.green }} dir="ltr">{trComm.toLocaleString('en-US')} ج</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '6px' }}>
+                    <span style={{ color: '#64748b' }}>عمولات Instapay</span>
+                    <span style={{ fontWeight: '700', color: C.green }} dir="ltr">{ipComm.toLocaleString('en-US')} ج</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '6px' }}>
+                    <span style={{ color: '#64748b' }}>مصاريف الخدمة (الشبكة)</span>
+                    <span style={{ fontWeight: '700', color: C.red }} dir="ltr">{svcFees.toLocaleString('en-US')} ج</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', borderTop: '1px solid #e2e8f0', paddingTop: '6px', marginBottom: '6px' }}>
+                    <span style={{ fontWeight: '700', color: 'var(--slate-700)' }}>صافي العمولات المتوقعة</span>
+                    <span style={{ fontWeight: '800', color: C.blue }} dir="ltr">{expectedNet.toLocaleString('en-US')} ج</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
+                    <span style={{ fontWeight: '700', color: 'var(--slate-700)' }}>الفرق عن صافي الربح الفعلي</span>
+                    <span style={{ fontWeight: '800', color: diff >= 0 ? C.green : C.red }} dir="ltr">{diff.toLocaleString('en-US')} ج</span>
+                  </div>
+                </div>
+                <div style={{ ...styles.profitCard, backgroundColor: profit >= 0 ? '#e8f5e9' : '#ffebee' }}>
+                  <p style={styles.profitLabel}>صافي الربح</p>
+                  <p style={{ ...styles.profitAmount, color: profit >= 0 ? C.green : C.red }}>
+                    <span dir="ltr">{profit?.toLocaleString('en-US')}</span> جنيه
+                  </p>
+                </div>
+              </div>
+            )
+          })()}
         </div>
       </div>
     )
@@ -357,12 +397,12 @@ export default function BranchManagerDashboard() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             <div>
               <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>من تاريخ</label>
-              <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+              <input type="date" lang="en" dir="ltr" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
                 style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1.5px solid var(--slate-200)' }} />
             </div>
             <div>
               <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>إلى تاريخ</label>
-              <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+              <input type="date" lang="en" dir="ltr" value={dateTo} onChange={e => setDateTo(e.target.value)}
                 style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1.5px solid var(--slate-200)' }} />
             </div>
           </div>
@@ -470,7 +510,7 @@ const styles = {
   header: {
     background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: '18px 16px',
+    padding: 'max(18px, env(safe-area-inset-top)) 16px 18px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',

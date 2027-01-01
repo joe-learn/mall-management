@@ -14,7 +14,7 @@ const TOGGLES = [
   { key: 'motion', label: 'إيقاف الحركة', hint: 'من غير أي تأثيرات متحركة' },
 ]
 
-const toAr = n => Number(n).toLocaleString('ar-EG')
+const toEn = n => Number(n).toLocaleString('en-US')
 
 function UniversalAccessIcon() {
   return (
@@ -190,7 +190,7 @@ export default function AccessibilityButton() {
             <div className="a11y-size">
               <button type="button" aria-label="تصغير" disabled={s.zoom === 0} onClick={() => setZoom(s.zoom - 1)}>−</button>
               <div className="a11y-size-mid" aria-live="polite">
-                <div className="a11y-size-value">{toAr(Math.round(ZOOM_LEVELS[s.zoom] * 100))}٪</div>
+                <div className="a11y-size-value">{toEn(Math.round(ZOOM_LEVELS[s.zoom] * 100))}%</div>
                 <div className="a11y-dots" aria-hidden="true">
                   {ZOOM_LEVELS.map((_, i) => <i key={i} className={i <= s.zoom ? 'on' : ''} />)}
                 </div>

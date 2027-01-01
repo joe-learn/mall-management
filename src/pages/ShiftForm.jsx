@@ -4,6 +4,8 @@ import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
 import { processSms, manualConfirmTransfer } from '../smsProcessor'
 import { extractBalanceAmount, computeWalletBalanceUpdate, roundMoney } from '../smsParser'
+import NumericInput from '../components/NumericInput'
+import { DEFAULT_BRANCH_COMMISSION, calculateCommission, formatCommissionRule, toLatinDigits } from '../utils/numbers'
 import vodafoneLogo from '../assets/vodafonecash.png'
 import etisalatLogo from '../assets/etisalatcash.png'
 import orangeLogo from '../assets/orangcash.png'
@@ -84,14 +86,17 @@ export default function ShiftForm() {
   const [transferWallet, setTransferWallet] = useState(null)
   const [transferAmount, setTransferAmount] = useState('')
   const [transferPhone, setTransferPhone] = useState('')
+  const [transferCommission, setTransferCommission] = useState('')
+  const [editingTransferComm, setEditingTransferComm] = useState(null)
+  const [branchCommission, setBranchCommission] = useState({ ...DEFAULT_BRANCH_COMMISSION })
   const [transfers, setTransfers] = useState([])
   const [editingSim, setEditingSim] = useState(null)
   const [editingSimValue, setEditingSimValue] = useState('')
-  const [pendingTransfer, setPendingTransfer] = useState(null) // ١. التحويل المعلق
+  const [pendingTransfer, setPendingTransfer] = useState(null) // 1. التحويل المعلق
 
   // Phone Back / the floating back button closes the transfer screen.
   useBackHandler(transferWallet !== null, () => {
-    setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setPendingTransfer(null)
+    setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setTransferCommission(''); setEditingTransferComm(null); setPendingTransfer(null)
   })
   const [notifications, setNotifications] = useState([]) // Persistent SMS notifications
   const [expandedSmsId, setExpandedSmsId] = useState(null) // ID of transfer whose SMS is expanded
@@ -120,7 +125,7 @@ export default function ShiftForm() {
   const [lastSaved, setLastSaved] = useState(null)
   const [smsPermissionDenied, setSmsPermissionDenied] = useState(false)
 
-  const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims })
+  const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, branchCommission })
   const lastSavedSigRef = useRef('')
   const pendingBalanceCheckRef = useRef(null)
   const saveTimerRef = useRef(null)
@@ -129,8 +134,8 @@ export default function ShiftForm() {
   const transferUiRef = useRef({ transferWallet, cashCommission, commissionRate })
 
   useEffect(() => {
-    latestStateRef.current = { shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims }
-  }, [shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims])
+    latestStateRef.current = { shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, branchCommission }
+  }, [shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, branchCommission])
 
   useEffect(() => {
     transferUiRef.current = { transferWallet, cashCommission, commissionRate }
@@ -256,34 +261,27 @@ export default function ShiftForm() {
         sims: latestStateRef.current.sims,
         getWallets: () => latestStateRef.current.wallets,
         pendingBalanceCheck: pendingBalanceCheckRef.current,
-        onTransferUpdated: (transferId, newStatus, walletIdx, isIncoming, amount) => {
+        getReceiveCommission: (amt) => {
+          const ui = transferUiRef.current
+          if (ui.cashCommission && ui.commissionRate !== '') {
+            return Math.max(0, Number(ui.commissionRate) || 0)
+          }
+          return calculateCommission(amt, latestStateRef.current.branchCommission, 'receive')
+        },
+        onTransferUpdated: (transferId, newStatus, walletIdx, isIncoming, amount, receiveCommission = 0) => {
           const ui = transferUiRef.current
           if (ui.transferWallet === walletIdx) {
             loadTransfers(walletIdx)
           }
           if (newStatus === 'completed') {
             if (isIncoming) {
-              pushNotification(`📥 تم استلام ${amount} جنيه بنجاح`, 'success')
-              dismissNotification('ussd_pending') // clear USSD waiting message
-              // Auto-add cash commission to drawer if enabled
-              if (ui.cashCommission && ui.commissionRate) {
-                const commAmt = Number(ui.commissionRate)
-                if (commAmt > 0) {
-                  supabase.from('drawer_movements').insert({
-                    shift_id: shiftId,
-                    type: 'in',
-                    amount: commAmt,
-                    description: `عمولة كاش على استلام ${amount} ج.م`,
-                  }).select().single().then(({ data, error }) => {
-                    if (error) {
-                      pushNotification('⚠️ تعذر تسجيل العمولة في الدرج: ' + error.message, 'warning', 'comm_error')
-                    } else if (data) {
-                      setMovements(prev => [...prev, data])
-                      pushNotification(`💵 تم تسجيل عمولة ${commAmt} جنيه في الدرج`, 'info')
-                    }
-                  })
-                }
+              if (receiveCommission > 0) {
+                const payout = roundMoney(Number(amount || 0) - receiveCommission)
+                pushNotification(`📥 تم استلام ${amount} ج — العمولة: ${receiveCommission} ج — سلّم العميل: ${payout} ج`, 'success')
+              } else {
+                pushNotification(`📥 تم استلام ${amount} جنيه بنجاح`, 'success')
               }
+              dismissNotification('ussd_pending') // clear USSD waiting message
             } else {
               pushNotification('✅ تم تأكيد التحويل تلقائياً', 'success')
               dismissNotification('ussd_pending') // clear USSD waiting message
@@ -468,6 +466,10 @@ export default function ShiftForm() {
     setInstagram(nextInstagram)
     setSims(nextSims)
     setInstapayTransactions(nextInstapay)
+    setBranchCommission({
+      ...DEFAULT_BRANCH_COMMISSION,
+      ...(data.branch_commission || {}),
+    })
 
     lastSavedSigRef.current = JSON.stringify(buildSnapshotPayload({
       shift: { id: shiftId },
@@ -550,7 +552,7 @@ export default function ShiftForm() {
         setInstapayTransactions([])
         setSims(['', '', '', '', ''])
         lastSavedSigRef.current = ''
-        alert('⏰ تم إغلاق الوردية تلقائياً بعد ٨ ساعات و١٠ دقائق')
+        alert('⏰ تم إغلاق الوردية تلقائياً بعد 8 ساعات و10 دقائق')
       }
     }, 60000) // بيشوف كل دقيقة
 
@@ -672,18 +674,7 @@ export default function ShiftForm() {
     setInstapayTransactions([data, ...instapayTransactions])
 
     if (!isOut && addCommissionToDrawer && commissionVal > 0) {
-      const { data: mData, error: mErr } = await supabase.from('drawer_movements').insert({
-        shift_id: shift.id,
-        type: 'in',
-        amount: commissionVal,
-        description: `عمولة كاش إنستايباي على استقبال ${amountNum} ج.م`
-      }).select().single()
-      if (mErr) {
-        alert('تم تسجيل العملية لكن تعذر تسجيل العمولة في الدرج: ' + mErr.message)
-      } else if (mData) {
-        setMovements(prev => [...prev, mData])
-        pushNotification(`💵 تم تسجيل عمولة ${commissionVal} جنيه في الدرج`, 'info')
-      }
+      pushNotification(`💵 تم تسجيل عمولة ${commissionVal} ج على العملية`, 'info')
     }
 
     setNewInstapay({ sender_name: '', amount: '', note: '', phone: '' })
@@ -750,7 +741,7 @@ export default function ShiftForm() {
   }
 
   function normalizePhone(phone) {
-    return phone?.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660)) || ''
+    return toLatinDigits(phone)
   }
 
   function getNetworkInfo(phone) {
@@ -787,8 +778,31 @@ export default function ShiftForm() {
     setTransferWallet(walletIndex)
     setTransferPhone('')
     setTransferAmount('')
+    setTransferCommission('')
+    setEditingTransferComm(null)
     setPendingTransfer(null)
     loadTransfers(walletIndex)
+  }
+
+  async function saveTransferCommission(transferId, rawValue) {
+    const commNum = roundMoney(rawValue === '' ? 0 : Number(rawValue))
+    if (!Number.isFinite(commNum) || commNum < 0) {
+      alert('العمولة لا يمكن أن تكون بالسالب')
+      return
+    }
+    const { data, error } = await supabase
+      .from('transfers')
+      .update({ commission: commNum })
+      .eq('id', transferId)
+      .select('id, commission')
+      .single()
+    if (error || !data) {
+      alert('تعذر حفظ العمولة: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
+    setTransfers(prev => prev.map(t => (t.id === transferId ? { ...t, commission: data.commission } : t)))
+    setEditingTransferComm(null)
+    pushNotification(`💵 تم تحديث العمولة: ${commNum} ج`, 'success')
   }
 
   async function initiateCall() {
@@ -809,12 +823,16 @@ export default function ShiftForm() {
     setIsCalling(true)
 
     // 1. Create pending transfer in DB FIRST (before USSD)
+    const autoSendComm = calculateCommission(amountNum, branchCommission, 'send')
+    const effectiveSendComm = transferCommission !== '' ? Math.max(0, roundMoney(transferCommission)) : autoSendComm
+
     const { data: saved, error } = await supabase.from('transfers').insert({
       shift_id: shift.id, employee_id: profile.id,
       wallet_index: transferWallet,
       from_number: sim,
       to_number: normalizePhone(transferPhone),
-      amount: Number(transferAmount),
+      amount: roundMoney(amountNum),
+      commission: effectiveSendComm,
       network: network.name,
       status: 'pending',
     }).select().single()
@@ -833,6 +851,7 @@ export default function ShiftForm() {
     // Clear recipient number and transfer amount fields immediately so user can input next transfer
     setTransferPhone('')
     setTransferAmount('')
+    setTransferCommission('')
 
     // 2. Execute USSD
     const normalizedPhone = normalizePhone(transferPhone)
@@ -1066,7 +1085,7 @@ export default function ShiftForm() {
         {todayShiftCount > 0 && (
           <p style={{ fontSize: '15px', fontWeight: '700', color: todayShiftCount >= 3 ? C.red : 'var(--slate-600)', margin: 0 }}>
             {todayShiftCount >= 3
-              ? 'وصلت للحد الأقصى — ٣ ورديات في اليوم'
+              ? 'وصلت للحد الأقصى — 3 ورديات في اليوم'
               : `ورديات اليوم المكتملة: ${todayShiftCount} / 3`}
           </p>
         )}
@@ -1085,12 +1104,14 @@ export default function ShiftForm() {
     const sim = sims[transferWallet]
     const network = getNetworkInfo(sim)
     const wallet = wallets[transferWallet]
+    const autoSendComm = calculateCommission(transferAmount, branchCommission, 'send')
+    const effectiveSendComm = transferCommission !== '' ? roundMoney(transferCommission) : autoSendComm
+    const transferAmtNum = roundMoney(transferAmount)
 
     return (
       <div style={styles.container}>
-        {/* ٢. هيدر أزرق دايماً */}
         <div style={styles.header}>
-          <button onClick={() => { setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setPendingTransfer(null) }} style={styles.logoutBtn}>رجوع</button>
+          <button onClick={() => { setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setTransferCommission(''); setEditingTransferComm(null); setPendingTransfer(null) }} style={styles.logoutBtn}>رجوع</button>
           <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '20px' }}>تحويل أموال</p>
         </div>
 
@@ -1174,19 +1195,55 @@ export default function ShiftForm() {
             </div>
           </div>
 
-          {/* ٤. خانة المبلغ كبيرة */}
+          {/* خانة المبلغ كبيرة */}
           <div>
             <label style={styles.transferLabel}>المبلغ</label>
-            <input style={styles.transferInputLarge} type="number" min="0" placeholder=""
-              value={transferAmount} onChange={e => setTransferAmount(e.target.value)} />
+            <NumericInput style={styles.transferInputLarge} placeholder="0"
+              value={transferAmount} onValueChange={setTransferAmount} />
           </div>
 
-          {/* ٤. خانة الرقم كبيرة */}
+          {/* خانة الرقم كبيرة */}
           <div>
             <label style={styles.transferLabel}>رقم المستلم</label>
-            <input style={styles.transferInputLarge} type="tel" placeholder="01xxxxxxxxx"
-              value={transferPhone} onChange={e => setTransferPhone(e.target.value)} />
+            <input style={styles.transferInputLarge} type="tel" inputMode="numeric" lang="en" dir="ltr" placeholder="01xxxxxxxxx"
+              value={transferPhone} onChange={e => setTransferPhone(toLatinDigits(e.target.value))} />
           </div>
+
+          {/* عمولة الإرسال */}
+          <div>
+            <label style={styles.transferLabel}>عمولة الإرسال (جنيه)</label>
+            <NumericInput
+              style={{ ...styles.transferInputLarge, fontSize: '20px', padding: '12px' }}
+              placeholder={autoSendComm > 0 ? `تلقائي: ${autoSendComm}` : '0 (اختياري)'}
+              value={transferCommission}
+              onValueChange={setTransferCommission}
+            />
+            <p style={{ fontSize: '12px', color: 'var(--slate-500)', marginTop: '4px', textAlign: 'right' }}>
+              قاعدة الفرع للإرسال: {formatCommissionRule(branchCommission, 'send')}
+            </p>
+          </div>
+
+          {/* ملخص التحصيل من العميل */}
+          {transferAmtNum > 0 && (
+            <div style={{ backgroundColor: '#eef2ff', border: '2px solid var(--primary)', borderRadius: '12px', padding: '12px 14px' }}>
+              <p style={{ margin: '0 0 6px', fontWeight: '800', fontSize: '14px', color: 'var(--primary)' }}>ملخص التحصيل من العميل</p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '4px' }}>
+                <span style={{ color: '#555' }}>مبلغ التحويل</span>
+                <span dir="ltr" style={{ fontWeight: '700' }}>{transferAmtNum} ج</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '6px' }}>
+                <span style={{ color: '#555' }}>عمولة الإرسال</span>
+                <span dir="ltr" style={{ fontWeight: '700' }}>{effectiveSendComm} ج</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '16px', borderTop: '1px solid #c7d2fe', paddingTop: '6px' }}>
+                <span style={{ fontWeight: '800', color: '#1e1b4b' }}>المطلوب تحصيله من العميل كاش</span>
+                <span dir="ltr" style={{ fontWeight: '800', color: '#1e1b4b' }}>{roundMoney(transferAmtNum + effectiveSendComm)} ج</span>
+              </div>
+              <p style={{ margin: '6px 0 0', fontSize: '12px', color: '#64748b' }}>
+                أضف مصاريف الشبكة إن وُجدت حتى لا يحدث عجز.
+              </p>
+            </div>
+          )}
 
           {/* كود التحويل */}
           {transferAmount && transferPhone && (
@@ -1198,11 +1255,11 @@ export default function ShiftForm() {
             </div>
           )}
 
-          {/* Commission Toggle */}
+          {/* Commission Override Toggle (for Receive) */}
           <div style={{ backgroundColor: cashCommission ? '#e8f5e9' : '#f5f5f5', border: `2px solid ${cashCommission ? '#4caf50' : '#ccc'}`, borderRadius: '12px', padding: '14px', marginBottom: '10px', transition: 'all 0.3s' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label style={{ fontSize: '15px', fontWeight: 'bold', color: cashCommission ? '#2e7d32' : '#666' }}>
-                عمولة كاش على الاستلام
+                تعديل عمولة الاستقبال مؤقتاً
               </label>
               <button onClick={() => setCashCommission(!cashCommission)}
                 style={{ width: '52px', height: '28px', borderRadius: '14px', border: 'none', cursor: 'pointer',
@@ -1211,17 +1268,20 @@ export default function ShiftForm() {
                   left: cashCommission ? '27px' : '3px', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
               </button>
             </div>
+            <p style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
+              قاعدة الفرع للاستقبال: {formatCommissionRule(branchCommission, 'receive')}
+            </p>
             {cashCommission && (
               <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <label style={{ fontSize: '14px', color: '#555' }}>مبلغ العمولة:</label>
-                <input type="number" value={commissionRate} onChange={e => setCommissionRate(e.target.value)}
-                  style={{ width: '80px', padding: '8px 10px', border: '2px solid #4caf50', borderRadius: '8px', fontSize: '16px', textAlign: 'center', fontWeight: 'bold' }} />
+                <NumericInput value={commissionRate} onValueChange={setCommissionRate}
+                  style={{ width: '90px', padding: '8px 10px', border: '2px solid #4caf50', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold' }} />
                 <span style={{ fontSize: '14px', color: '#555' }}>جنيه</span>
               </div>
             )}
             {cashCommission && (
-              <p style={{ fontSize: '12px', color: '#888', marginTop: '8px' }}>
-                ℹ️ لما حد يبعتلك فلوس، العمولة هتتسجل تلقائياً في الدرج
+              <p style={{ fontSize: '12px', color: '#666', marginTop: '8px' }}>
+                ℹ️ تتسجل العمولة في سجل العملية فقط (بدون تكرارها في حركات الدرج لتجنب العجز).
               </p>
             )}
           </div>
@@ -1310,6 +1370,34 @@ export default function ShiftForm() {
                             <p style={styles.transferHistoryRow}>المبلغ: <span style={{ ...styles.transferHistoryVal, color: isSent ? '#c62828' : '#2e7d32' }}>{isSent ? '-' : '+'}{t.amount} جنيه</span></p>
                             {t.service_fee > 0 && (
                               <p style={styles.transferHistoryRow}>رسوم الخدمة: <span style={{ ...styles.transferHistoryVal, color: '#c62828' }}>{t.service_fee} جنيه</span></p>
+                            )}
+                            {Number(t.commission) > 0 && (
+                              <p style={styles.transferHistoryRow}>العمولة: <span style={{ ...styles.transferHistoryVal, color: '#2e7d32' }}>{t.commission} جنيه</span></p>
+                            )}
+                            {t.status === 'completed' && shift?.status === 'open' && (
+                              editingTransferComm?.id === t.id ? (
+                                <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '6px' }}>
+                                  <NumericInput
+                                    value={editingTransferComm.value}
+                                    onValueChange={val => setEditingTransferComm({ id: t.id, value: val })}
+                                    placeholder="0"
+                                    style={{ width: '80px', padding: '4px 6px', border: '1.5px solid var(--primary)', borderRadius: '6px', fontSize: '14px', fontWeight: 'bold' }}
+                                  />
+                                  <button type="button" onClick={() => saveTransferCommission(t.id, editingTransferComm.value)}
+                                    style={{ padding: '4px 10px', backgroundColor: '#4caf50', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}>
+                                    حفظ
+                                  </button>
+                                  <button type="button" onClick={() => setEditingTransferComm(null)}
+                                    style={{ padding: '4px 8px', backgroundColor: '#e2e8f0', color: '#475569', border: 'none', borderRadius: '6px', fontSize: '12px', cursor: 'pointer' }}>
+                                    إلغاء
+                                  </button>
+                                </div>
+                              ) : (
+                                <button type="button" onClick={() => setEditingTransferComm({ id: t.id, value: Number(t.commission) > 0 ? String(t.commission) : '' })}
+                                  style={{ marginTop: '6px', padding: '3px 8px', backgroundColor: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: '6px', fontSize: '12px', color: 'var(--primary)', fontWeight: 'bold', cursor: 'pointer' }}>
+                                  {Number(t.commission) > 0 ? 'تعديل العمولة' : 'إضافة عمولة'}
+                                </button>
+                              )
                             )}
                             <p style={styles.transferHistoryRow}>الوقت: <span style={styles.transferHistoryVal}>
                               {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
@@ -1437,8 +1525,8 @@ export default function ShiftForm() {
                         {field === 'opening' ? 'البداية' : field === 'additions' ? 'إضافة' : field === 'collections' ? 'تحصيل' : 'النهاية'}
                       </label>
                       {/* ٦. input 3D */}
-                      <input style={styles.input3d} type="number" min="0" value={machine[field]}
-                        onChange={e => updateFawry(i, field, e.target.value)} />
+                      <NumericInput style={styles.input3d} value={machine[field]}
+                        onValueChange={val => updateFawry(i, field, val)} />
                     </div>
                   ))}
                 </div>
@@ -1454,11 +1542,11 @@ export default function ShiftForm() {
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>البداية</label>
-                  <input style={styles.input3d} type="number" min="0" value={drawerOpening} onChange={e => setDrawerOpening(e.target.value)} />
+                  <NumericInput style={styles.input3d} value={drawerOpening} onValueChange={setDrawerOpening} />
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
-                  <input style={styles.input3d} type="number" min="0" value={drawerClosing} onChange={e => setDrawerClosing(e.target.value)} />
+                  <NumericInput style={styles.input3d} value={drawerClosing} onValueChange={setDrawerClosing} />
                 </div>
               </div>
             </div>
@@ -1471,8 +1559,8 @@ export default function ShiftForm() {
                   <option value="in">داخل الدرج</option>
                   <option value="out">خارج الدرج</option>
                 </select>
-                <input style={{ ...styles.input3d, flex: 1 }} type="number" min="0" placeholder="المبلغ"
-                  value={newMovement.amount} onChange={e => setNewMovement({ ...newMovement, amount: e.target.value })} />
+                <NumericInput style={{ ...styles.input3d, flex: 1 }} placeholder="المبلغ"
+                  value={newMovement.amount} onValueChange={val => setNewMovement({ ...newMovement, amount: val })} />
               </div>
               <input style={{ ...styles.input3d, marginTop: '10px' }} placeholder="الوصف"
                 value={newMovement.description} onChange={e => setNewMovement({ ...newMovement, description: e.target.value })} />
@@ -1489,8 +1577,8 @@ export default function ShiftForm() {
                         <option value="in">داخل الدرج</option>
                         <option value="out">خارج الدرج</option>
                       </select>
-                      <input style={{ ...styles.input3d, flex: 1 }} type="number" min="0" value={editingMovement.amount}
-                        onChange={e => setEditingMovement({ ...editingMovement, amount: e.target.value })} />
+                      <NumericInput style={{ ...styles.input3d, flex: 1 }} value={editingMovement.amount}
+                        onValueChange={val => setEditingMovement({ ...editingMovement, amount: val })} />
                     </div>
                     <input style={{ ...styles.input3d, marginTop: '10px' }} value={editingMovement.description}
                       onChange={e => setEditingMovement({ ...editingMovement, description: e.target.value })} />
@@ -1581,8 +1669,8 @@ export default function ShiftForm() {
                   <div style={styles.row}>
                     <div style={styles.fieldGroup}>
                       <label style={styles.label}>البداية</label>
-                      <input style={styles.input3d} type="number" min="0" value={wallet.opening}
-                        onChange={e => updateWallet(i, 'opening', e.target.value)} />
+                      <NumericInput style={styles.input3d} value={wallet.opening}
+                        onValueChange={val => updateWallet(i, 'opening', val)} />
                     </div>
                     <div style={styles.fieldGroup}>
                       <label style={styles.label}>النهاية</label>
@@ -1615,8 +1703,8 @@ export default function ShiftForm() {
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>البداية</label>
-                  <input style={styles.input3d} type="number" min="0" value={instagram.opening}
-                    onChange={e => setInstagram({ ...instagram, opening: e.target.value })} />
+                  <NumericInput style={styles.input3d} value={instagram.opening}
+                    onValueChange={val => setInstagram({ ...instagram, opening: val })} />
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
@@ -1678,8 +1766,8 @@ export default function ShiftForm() {
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>المبلغ</label>
-                  <input style={styles.input3d} type="number" min="0" placeholder=""
-                    value={newInstapay.amount} onChange={e => setNewInstapay({ ...newInstapay, amount: e.target.value })} />
+                  <NumericInput style={styles.input3d} placeholder="0"
+                    value={newInstapay.amount} onValueChange={val => setNewInstapay({ ...newInstapay, amount: val })} />
                 </div>
                 <div style={{ flex: 2 }}>
                   <label style={styles.label}>{instapayType === 'out' ? 'اسم المستلم' : 'اسم المرسل'}</label>
@@ -1687,8 +1775,8 @@ export default function ShiftForm() {
                     value={newInstapay.sender_name} onChange={e => setNewInstapay({ ...newInstapay, sender_name: e.target.value })} />
                 </div>
               </div>
-              <input style={{ ...styles.input3d, marginTop: '10px' }} type="tel" placeholder={instapayType === 'out' ? 'رقم المستلم' : 'رقم العميل'}
-                value={newInstapay.phone} onChange={e => setNewInstapay({ ...newInstapay, phone: e.target.value })} />
+              <input style={{ ...styles.input3d, marginTop: '10px' }} type="tel" inputMode="numeric" lang="en" dir="ltr" placeholder={instapayType === 'out' ? 'رقم المستلم' : 'رقم العميل'}
+                value={newInstapay.phone} onChange={e => setNewInstapay({ ...newInstapay, phone: toLatinDigits(e.target.value) })} />
               
               {instapayType === 'in' && (
                 <div style={{ marginTop: '12px', padding: '10px', backgroundColor: '#f9f9f9', borderRadius: '8px', border: '1px dashed #ccc' }}>
@@ -1699,18 +1787,21 @@ export default function ShiftForm() {
                       onChange={e => setAddCommissionToDrawer(e.target.checked)}
                       style={{ width: '18px', height: '18px' }}
                     />
-                    <span>استلام عمولة كاش للدرج</span>
+                    <span>تسجيل عمولة كاش</span>
                   </label>
                   {addCommissionToDrawer && (
-                    <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <label style={{ fontSize: '13px', color: '#666' }}>قيمة العمولة (جنيه):</label>
-                      <input
-                        type="number"
-                        min="0"
-                        style={{ ...styles.input3d, width: '80px', minHeight: '34px', padding: '4px 8px', margin: 0 }}
-                        value={instapayCommission}
-                        onChange={e => setInstapayCommission(e.target.value)}
-                      />
+                    <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <label style={{ fontSize: '13px', color: '#666' }}>قيمة العمولة (جنيه):</label>
+                        <NumericInput
+                          style={{ ...styles.input3d, width: '90px', minHeight: '34px', padding: '4px 8px', margin: 0 }}
+                          value={instapayCommission}
+                          onValueChange={setInstapayCommission}
+                        />
+                      </div>
+                      <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
+                        تتسجل العمولة في سجل العملية بدون تكرارها في حركات الدرج.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -1763,8 +1854,8 @@ export default function ShiftForm() {
                     <div style={styles.row}>
                       <div style={styles.fieldGroup}>
                         <label style={styles.label}>المبلغ</label>
-                        <input style={styles.input3d} type="number" min="0" value={editingInstapay.amount}
-                          onChange={e => setEditingInstapay({ ...editingInstapay, amount: e.target.value })} />
+                        <NumericInput style={styles.input3d} value={editingInstapay.amount}
+                          onValueChange={val => setEditingInstapay({ ...editingInstapay, amount: val })} />
                       </div>
                       <div style={{ flex: 2 }}>
                         <label style={styles.label}>{editingInstapay.type === 'out' ? 'اسم المستلم' : 'اسم المرسل'}</label>
@@ -1775,14 +1866,14 @@ export default function ShiftForm() {
                     <div style={styles.row}>
                       <div style={{ flex: 1 }}>
                         <label style={styles.label}>الرقم</label>
-                        <input style={styles.input3d} type="tel" value={editingInstapay.phone || ''}
-                          onChange={e => setEditingInstapay({ ...editingInstapay, phone: e.target.value })} />
+                        <input style={styles.input3d} type="tel" inputMode="numeric" lang="en" dir="ltr" value={editingInstapay.phone || ''}
+                          onChange={e => setEditingInstapay({ ...editingInstapay, phone: toLatinDigits(e.target.value) })} />
                       </div>
                       {editingInstapay.type !== 'out' && (
                         <div style={{ flex: 1 }}>
                           <label style={styles.label}>العمولة</label>
-                          <input style={styles.input3d} type="number" min="0" value={editingInstapay.commission || 0}
-                            onChange={e => setEditingInstapay({ ...editingInstapay, commission: e.target.value })} />
+                          <NumericInput style={styles.input3d} value={editingInstapay.commission || 0}
+                            onValueChange={val => setEditingInstapay({ ...editingInstapay, commission: val })} />
                         </div>
                       )}
                     </div>
@@ -1842,10 +1933,10 @@ export default function ShiftForm() {
                   </div>
                   {isEditing ? (
                     <div>
-                      <input style={styles.input3d} type="text" inputMode="numeric" placeholder="مثال: 01012345678"
+                      <input style={styles.input3d} type="text" inputMode="numeric" lang="en" dir="ltr" placeholder="مثال: 01012345678"
                         value={editingSimValue}
                         onChange={e => {
-                          const normalized = e.target.value.replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x0660)
+                          const normalized = toLatinDigits(e.target.value)
                           setEditingSimValue(normalized)
                           if (normalized.length >= 11) {
                             supabase.from('sim_numbers').upsert(
@@ -1924,7 +2015,7 @@ const styles = {
   header: {
     background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: '18px 16px',
+    padding: 'max(18px, env(safe-area-inset-top)) 16px 18px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',

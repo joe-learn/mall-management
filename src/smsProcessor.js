@@ -433,6 +433,9 @@ export async function processSms(sms, context) {
 
       const walletIdx = target.index
       const roundedAmount = roundMoney(amount)
+      const receiveCommission = roundMoney(
+        context.getReceiveCommission ? context.getReceiveCommission(roundedAmount) : 0
+      )
 
       // Directly insert new completed transfer for received money
       const { data: newTransfer, error: txError } = await supabase
@@ -444,6 +447,7 @@ export async function processSms(sms, context) {
           from_number: phoneHint || 'رقم غير معروف',
           to_number: simNumber || 'شريحة غير معروفة',
           amount: roundedAmount,
+          commission: receiveCommission,
           network: NETWORK_LABELS[network] || 'Vodafone Cash',
           status: 'completed',
           is_receive: true,
@@ -506,7 +510,7 @@ export async function processSms(sms, context) {
       })
 
       // Notify UI
-      context.onTransferUpdated?.(newTransfer.id, 'completed', walletIdx, true, roundedAmount)
+      context.onTransferUpdated?.(newTransfer.id, 'completed', walletIdx, true, roundedAmount, receiveCommission)
       break
     }
 
