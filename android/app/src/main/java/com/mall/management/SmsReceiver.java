@@ -107,35 +107,56 @@ public class SmsReceiver extends BroadcastReceiver {
             || b.contains("egp") || b.contains("جنيه")
             || b.contains("محفظ") || b.contains("wallet")
             || b.contains("رصيد") || b.contains("balance");
-        return (vodafone || etisalat || orange || we) && bodyHint;
+        return ((vodafone || etisalat || orange || we) && bodyHint) || isSuspectedScamWalletSms(b);
     }
 
     /**
-     * SECURITY: Check if the SMS sender is a trusted carrier alphanumeric ID.
-     * Personal phone numbers (all-digit, 10-15 chars) are NOT trusted.
-     * Only official carrier gateway IDs like "VodafoneCash", "Etisalat", etc. are trusted.
+     * Detect suspected spoofed wallet SMS from personal numbers so JS can reject,
+     * log fraud_attempt, and show a red warning banner to the employee.
+     */
+    private boolean isSuspectedScamWalletSms(String lowerBody) {
+        boolean actionPhrase = lowerBody.contains("تم استلام") || lowerBody.contains("تم تحويل")
+            || lowerBody.contains("تم اضافة") || lowerBody.contains("تم إضافة")
+            || lowerBody.contains("تم ارسال") || lowerBody.contains("تم إرسال")
+            || lowerBody.contains("رصيد حسابك") || lowerBody.contains("رصيدك الحالي")
+            || lowerBody.contains("رصيد محفظتك");
+        boolean moneyOrWalletHint = lowerBody.contains("جنيه") || lowerBody.contains("egp")
+            || lowerBody.contains("ج.م") || lowerBody.contains("فودافون كاش")
+            || lowerBody.contains("اتصالات كاش") || lowerBody.contains("اورنج كاش")
+            || lowerBody.contains("أورنج كاش") || lowerBody.contains("وي كاش");
+        return actionPhrase && moneyOrWalletHint;
+    }
+
+    /**
+     * SECURITY: Strict exact-match allowlist of official carrier alphanumeric IDs.
+     * Personal phone numbers and any sender containing digits or spoofing affixes are NOT trusted.
      */
     private boolean isTrustedSender(String sender) {
         if (sender == null) return false;
-        String s = normalizeDigits(sender).toLowerCase().trim();
+        String s = normalizeDigits(sender).toLowerCase().trim().replaceAll("\\s+", " ");
+        if (s.isEmpty() || s.matches(".*\\d.*")) return false;
 
-        // If sender is a numeric phone number (10-15 digits, optionally prefixed with +),
-        // it is a personal phone — NOT a carrier gateway. Never trust it.
-        if (s.matches("^\\+?[0-9]{10,15}$")) return false;
-
-        // Known trusted carrier sender IDs
         String[] trustedIds = {
-            "vodafonecash", "vf-cash", "vfcash", "vodafone cash", "vodafone",
-            "etisalatcash", "etisalat", "e&cash", "eandcash",
-            "orangecash", "orange cash", "orange",
-            "wepay", "we pay", "we cash", "wecash",
+            // Vodafone Cash
+            "vf-cash", "vf cash", "vfcash",
+            "vodafonecash", "vodafone-cash", "vodafone cash", "vodafone",
             "فودافون كاش", "فودافون",
+            // Etisalat / e& Cash
+            "etisalatcash", "etisalat-cash", "etisalat cash", "etisalat",
+            "e&cash", "e& cash", "e&-cash", "e&money", "e& money", "e&",
+            "eandcash", "eand cash", "e-money",
             "اتصالات كاش", "اتصالات",
+            // Orange Cash
+            "orangecash", "orange-cash", "orange cash",
+            "orangemoney", "orange money", "orange",
             "أورنج كاش", "اورنج كاش", "أورنج", "اورنج",
-            "وي كاش", "المصرية للاتصالات"
+            // WE Cash / Pay
+            "wepay", "we-pay", "we pay",
+            "wecash", "we-cash", "we cash", "we",
+            "وي كاش", "وي باي", "المصرية للاتصالات"
         };
         for (String id : trustedIds) {
-            if (s.contains(id)) return true;
+            if (s.equals(id)) return true;
         }
         return false;
     }

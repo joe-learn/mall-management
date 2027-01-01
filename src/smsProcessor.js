@@ -1,14 +1,25 @@
 import { supabase } from './supabase'
 import {
   normalizeDigits,
+  roundMoney,
   extractAmount,
+  extractBalanceAmount,
   extractServiceFee,
   extractPhone,
   extractTransactionRef,
   detectNetwork,
   isTrustedSender,
   classifySms,
+  computeWalletBalanceUpdate,
+  resolveTargetWalletIndex,
 } from './smsParser'
+
+const NETWORK_LABELS = {
+  vodafone: 'Vodafone Cash',
+  etisalat: 'Etisalat Cash',
+  orange: 'Orange Cash',
+  we: 'WE Cash',
+}
 
 // ============================================================
 // SMS Processor — Classify, Match & Update
@@ -161,7 +172,8 @@ export async function processSms(sms, context) {
   if (!shiftId || !employeeId || !body) return null
 
   // Deduplicate: Android often fires the same SMS event twice
-  const cacheKey = body.trim()
+  // Include sender in dedup key so a spoofed SMS cannot poison dedup for a real carrier SMS
+  const cacheKey = `${(sender || '').trim().toLowerCase()}::${body.trim()}`
   if (processSms._recentCache?.has(cacheKey)) {
     console.log('[smsProcessor] Duplicate SMS detected, skipping.')
     return null
@@ -176,6 +188,7 @@ export async function processSms(sms, context) {
     .from('sms_transactions')
     .select('id')
     .eq('shift_id', shiftId)
+    .eq('sender', sender)
     .eq('body', body)
     .gte('created_at', sixtySecondsAgo)
     .limit(1)
@@ -185,26 +198,50 @@ export async function processSms(sms, context) {
     return null
   }
 
-  const simNumber = sms.simNumber || sims?.[walletSlot] || ''
   const category = classifySms(body)
-  const amount = extractAmount(body)
+  const amount = category === 'balance' ? extractBalanceAmount(body) : extractAmount(body)
   const serviceFee = extractServiceFee(body)
   const phoneHint = extractPhone(body)
   const transactionRef = extractTransactionRef(body)
   const network = detectNetwork(sender)
+
+  // SECURITY: Always enforce strict JS exact-match allowlist even if an older APK passed trusted=true
+  const senderIsTrusted = isTrustedSender(sender) && trusted !== false
+  const isFinancialCategory =
+    category === 'transfer_sent' || category === 'transfer_received' || category === 'balance'
+
+  // Resolve target wallet before saving (for balance and receive SMS)
+  const needsTargetResolution = category === 'balance' || category === 'transfer_received'
+  const target = needsTargetResolution
+    ? resolveTargetWalletIndex({
+        walletSlot,
+        simNumber: sms.simNumber,
+        network,
+        sims: sims || [],
+        pendingBalanceCheck: context.pendingBalanceCheck,
+        isBalance: category === 'balance',
+      })
+    : { index: Math.max(0, Math.min(walletSlot ?? 0, 4)), mismatch: false }
+
+  const storedWalletIndex = target.index != null
+    ? Math.max(0, Math.min(target.index, 4))
+    : Math.max(0, Math.min(walletSlot ?? 0, 4))
+  const simNumber = (target.index != null ? sims?.[target.index] : '') || sms.simNumber || sims?.[walletSlot] || ''
+
+  const savedCategory = isFinancialCategory && !senderIsTrusted ? 'rejected_untrusted' : category
 
   // 1. Save raw SMS to sms_transactions
   const { data: smsRecord, error: smsError } = await supabase
     .from('sms_transactions')
     .insert({
       shift_id: shiftId,
-      wallet_index: walletSlot ?? 0,
-      amount: amount || 0,
+      wallet_index: storedWalletIndex,
+      amount: amount ?? 0,
       service_fee: serviceFee,
       type: category === 'transfer_sent' ? 'sent' : category === 'transfer_received' ? 'received' : category,
       sender,
       body,
-      category,
+      category: savedCategory,
       transaction_ref: transactionRef,
       network,
       sim_number: simNumber,
@@ -225,10 +262,32 @@ export async function processSms(sms, context) {
     smsId: smsRecord.id,
     simNumber,
     description: `SMS received from ${sender}`,
-    metadata: { category, amount, network },
+    metadata: { category: savedCategory, amount, network },
   })
 
-  // 3. Log classification
+  // 3. Anti-fraud gate: block ALL financial SMS categories from untrusted senders
+  if (isFinancialCategory && !senderIsTrusted) {
+    console.warn(`[smsProcessor] BLOCKED: Untrusted sender "${sender}" sent ${category} SMS for ${amount ?? 'N/A'} EGP`)
+    await logEvent({
+      eventType: 'fraud_attempt',
+      shiftId,
+      smsId: smsRecord.id,
+      simNumber,
+      description: `BLOCKED: Untrusted sender "${sender}" sent ${category} SMS for ${amount ?? 'N/A'} EGP`,
+      metadata: { sender, intendedCategory: category, body: body.substring(0, 200), amount },
+    })
+
+    return {
+      category: 'rejected_untrusted',
+      intendedCategory: category,
+      amount,
+      smsRecord,
+      matchResult: null,
+      blocked: { sender, amount, category, reason: 'untrusted_sender' },
+    }
+  }
+
+  // 4. Log classification
   await logEvent({
     eventType: 'sms_classified',
     shiftId,
@@ -237,9 +296,10 @@ export async function processSms(sms, context) {
     description: `Classified as: ${category}`,
   })
 
+  const getCurrentWallets = () => (context.getWallets ? context.getWallets() : context.wallets)
   let matchResult = null
 
-  // 4. Process based on category
+  // 5. Process based on category
   switch (category) {
     case 'transfer_sent': {
       if (!amount) break
@@ -279,25 +339,31 @@ export async function processSms(sms, context) {
 
         // Update wallet balance
         const walletIdx = confirmed.wallet_index
-        if (context.wallets && walletIdx != null && walletIdx < context.wallets.length) {
-          const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
-            ? Number(context.wallets[walletIdx].closing) 
-            : Number(context.wallets[walletIdx]?.opening || 0)
-          const newClosing = currentClosing - amount - serviceFee
-          
+        const currentWallets = getCurrentWallets()
+        if (currentWallets && walletIdx != null && walletIdx < currentWallets.length) {
+          const { balanceBefore, balanceAfter } = computeWalletBalanceUpdate(
+            currentWallets[walletIdx],
+            { type: 'transfer_sent', amount, serviceFee }
+          )
+
           await logBalanceChange({
             shiftId,
-            simNumber,
+            simNumber: sims?.[walletIdx] || simNumber,
             changeType: category,
-            amount: amount + serviceFee,
-            balanceBefore: currentClosing,
-            balanceAfter: newClosing,
+            amount: roundMoney(amount + serviceFee),
+            balanceBefore,
+            balanceAfter,
             smsId: smsRecord.id,
             transferId: confirmed.id,
           })
 
           // Notify UI to update wallet
-          context.onBalanceUpdated?.(walletIdx, newClosing)
+          context.onBalanceUpdated?.(walletIdx, {
+            type: 'transfer_sent',
+            amount,
+            serviceFee,
+            balanceAfter,
+          })
         }
 
         await logEvent({
@@ -347,33 +413,26 @@ export async function processSms(sms, context) {
     case 'transfer_received': {
       if (!amount) break
 
-      // SECURITY: Only accept receive confirmations from trusted carrier senders.
-      // Use the trusted flag from Android if available, otherwise check here.
-      const senderIsTrusted = trusted !== undefined ? trusted : isTrustedSender(sender)
-      if (!senderIsTrusted) {
-        console.warn(`[smsProcessor] BLOCKED: Untrusted sender "${sender}" sent receive-format SMS for ${amount} EGP`)
+      if (target.mismatch || target.index == null) {
         await logEvent({
-          eventType: 'fraud_attempt',
+          eventType: 'wallet_mismatch',
           shiftId,
           smsId: smsRecord.id,
           simNumber,
-          description: `BLOCKED: Untrusted sender "${sender}" sent receive-format SMS for ${amount} EGP`,
-          metadata: { sender, body: body.substring(0, 200), amount },
+          description: `Incoming transfer SMS (${amount} EGP) from ${sender} does not match any configured ${network || 'unknown'} wallet`,
+          metadata: { sender, network, walletSlot, amount },
         })
-        // Mark SMS as rejected
-        await supabase.from('sms_transactions')
-          .update({ category: 'rejected_untrusted' })
-          .eq('id', smsRecord.id)
-
-        // Return blocked info so UI can show a warning to the employee
         return {
           category,
           amount,
           smsRecord,
           matchResult: null,
-          blocked: { sender, amount, reason: 'untrusted_sender' },
+          skippedReason: 'wallet_mismatch',
         }
       }
+
+      const walletIdx = target.index
+      const roundedAmount = roundMoney(amount)
 
       // Directly insert new completed transfer for received money
       const { data: newTransfer, error: txError } = await supabase
@@ -381,15 +440,15 @@ export async function processSms(sms, context) {
         .insert({
           shift_id: shiftId,
           employee_id: employeeId,
-          wallet_index: walletSlot ?? 0,
+          wallet_index: walletIdx,
           from_number: phoneHint || 'رقم غير معروف',
           to_number: simNumber || 'شريحة غير معروفة',
-          amount: amount,
-          network: network || 'Vodafone Cash',
+          amount: roundedAmount,
+          network: NETWORK_LABELS[network] || 'Vodafone Cash',
           status: 'completed',
           is_receive: true,
           sms_id: smsRecord.id,
-          completed_at: new Date().toISOString()
+          completed_at: new Date().toISOString(),
         })
         .select()
         .single()
@@ -411,26 +470,30 @@ export async function processSms(sms, context) {
       }
 
       // Update wallet balance (Add amount for received)
-      const walletIdx = walletSlot ?? 0
-      if (context.wallets && walletIdx < context.wallets.length) {
-        const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
-          ? Number(context.wallets[walletIdx].closing) 
-          : Number(context.wallets[walletIdx]?.opening || 0)
-        const newClosing = currentClosing + amount
-        
+      const currentWallets = getCurrentWallets()
+      if (currentWallets && walletIdx < currentWallets.length) {
+        const { balanceBefore, balanceAfter } = computeWalletBalanceUpdate(
+          currentWallets[walletIdx],
+          { type: 'transfer_received', amount: roundedAmount }
+        )
+
         await logBalanceChange({
           shiftId,
           simNumber,
           changeType: 'transfer_received',
-          amount,
-          balanceBefore: currentClosing,
-          balanceAfter: newClosing,
+          amount: roundedAmount,
+          balanceBefore,
+          balanceAfter,
           smsId: smsRecord.id,
           transferId: newTransfer.id,
         })
 
         // Notify UI to update wallet balance
-        context.onBalanceUpdated?.(walletIdx, newClosing)
+        context.onBalanceUpdated?.(walletIdx, {
+          type: 'transfer_received',
+          amount: roundedAmount,
+          balanceAfter,
+        })
       }
 
       await logEvent({
@@ -439,36 +502,67 @@ export async function processSms(sms, context) {
         smsId: smsRecord.id,
         transferId: newTransfer.id,
         simNumber,
-        description: `Incoming transfer of ${amount} EGP recorded automatically from ${phoneHint}`,
+        description: `Incoming transfer of ${roundedAmount} EGP recorded automatically from ${phoneHint}`,
       })
 
       // Notify UI
-      context.onTransferUpdated?.(newTransfer.id, 'completed', walletIdx, true, amount)
+      context.onTransferUpdated?.(newTransfer.id, 'completed', walletIdx, true, roundedAmount)
       break
     }
 
     case 'balance': {
-      if (!amount) break
+      if (amount == null) break
 
-      // SET wallet balance (do not add/subtract)
-      const walletIdx = walletSlot ?? 0
-      if (context.wallets && walletIdx < context.wallets.length) {
-        const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
-          ? Number(context.wallets[walletIdx].closing) 
-          : Number(context.wallets[walletIdx]?.opening || 0)
+      if (target.mismatch || target.index == null) {
+        await logEvent({
+          eventType: 'wallet_mismatch',
+          shiftId,
+          smsId: smsRecord.id,
+          simNumber,
+          description: `Balance SMS (${amount} EGP) from ${sender} does not match any configured ${network || 'unknown'} wallet`,
+          metadata: { sender, network, walletSlot, amount },
+        })
+        return {
+          category,
+          amount,
+          smsRecord,
+          matchResult: null,
+          skippedReason: 'wallet_mismatch',
+        }
+      }
+
+      const walletIdx = target.index
+      const currentWallets = getCurrentWallets()
+      let setOpening = false
+      let balanceBefore = 0
+      let balanceAfter = roundMoney(amount)
+
+      if (currentWallets && walletIdx < currentWallets.length) {
+        const calc = computeWalletBalanceUpdate(currentWallets[walletIdx], {
+          type: 'balance_set',
+          amount,
+        })
+        setOpening = calc.setOpening
+        balanceBefore = calc.balanceBefore
+        balanceAfter = calc.balanceAfter
 
         await logBalanceChange({
           shiftId,
           simNumber,
           changeType: 'balance_set',
-          amount,
-          balanceBefore: currentClosing,
-          balanceAfter: amount, // SET, not add
+          amount: balanceAfter,
+          balanceBefore,
+          balanceAfter,
           smsId: smsRecord.id,
         })
 
-        // Notify UI to set wallet closing
-        context.onBalanceUpdated?.(walletIdx, amount)
+        // Notify UI to set wallet opening+closing (first time) or closing only
+        context.onBalanceUpdated?.(walletIdx, {
+          type: 'balance_set',
+          amount: balanceAfter,
+          setOpening,
+          balanceAfter,
+        })
       }
 
       await logEvent({
@@ -476,9 +570,20 @@ export async function processSms(sms, context) {
         shiftId,
         smsId: smsRecord.id,
         simNumber,
-        description: `Wallet balance SET to ${amount} EGP (from balance SMS)`,
+        description: setOpening
+          ? `Wallet opening & closing initialized to ${balanceAfter} EGP (from balance SMS)`
+          : `Wallet closing balance updated to ${balanceAfter} EGP (from balance SMS)`,
       })
-      break
+
+      return {
+        category,
+        amount: balanceAfter,
+        smsRecord,
+        matchResult: null,
+        walletIdx,
+        appliedAsOpening: setOpening,
+        unchanged: !setOpening && balanceBefore === balanceAfter,
+      }
     }
 
     case 'cashback': {
@@ -526,20 +631,21 @@ export async function manualConfirmTransfer({ transferId, shiftId, simNumber, wa
 
   // Update wallet balance
   if (wallets && walletIndex != null && walletIndex < wallets.length) {
-    const currentClosing = wallets[walletIndex]?.closing !== '' && wallets[walletIndex]?.closing != null 
-      ? Number(wallets[walletIndex].closing) 
-      : Number(wallets[walletIndex]?.opening || 0)
     const serviceFee = Number(transfer.service_fee || 0)
-    const delta = -(Number(transfer.amount || 0) + serviceFee) // outgoing transfer
-    const newClosing = currentClosing + delta
+    const transferAmt = Number(transfer.amount || 0)
+    const { balanceBefore, balanceAfter } = computeWalletBalanceUpdate(wallets[walletIndex], {
+      type: 'transfer_sent',
+      amount: transferAmt,
+      serviceFee,
+    })
 
     await logBalanceChange({
       shiftId,
       simNumber,
       changeType: 'transfer_sent',
-      amount: Number(transfer.amount || 0) + serviceFee,
-      balanceBefore: currentClosing,
-      balanceAfter: newClosing,
+      amount: roundMoney(transferAmt + serviceFee),
+      balanceBefore,
+      balanceAfter,
       transferId,
     })
   }

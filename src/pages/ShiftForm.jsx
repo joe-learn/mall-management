@@ -3,6 +3,7 @@ import { registerPlugin } from '@capacitor/core'
 import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
 import { processSms, manualConfirmTransfer } from '../smsProcessor'
+import { extractBalanceAmount, computeWalletBalanceUpdate, roundMoney } from '../smsParser'
 import vodafoneLogo from '../assets/vodafonecash.png'
 import etisalatLogo from '../assets/etisalatcash.png'
 import orangeLogo from '../assets/orangcash.png'
@@ -53,11 +54,15 @@ function buildSnapshotPayload(st) {
       opening: Number(st.drawerOpening) || 0,
       closing: Number(st.drawerClosing) || 0,
     },
-    p_wallets: st.wallets.map(w => ({
-      wallet_name: w.wallet_name,
-      opening: Number(w.opening) || 0,
-      closing: Number(w.closing) || 0,
-    })),
+    p_wallets: st.wallets.map(w => {
+      const openingNum = Number(w.opening) || 0
+      const closingNum = w.closing !== '' && w.closing != null ? (Number(w.closing) || 0) : openingNum
+      return {
+        wallet_name: w.wallet_name,
+        opening: openingNum,
+        closing: closingNum,
+      }
+    }),
     p_instagram: {
       opening: instaOpening,
       closing: instaOpening + instaNet,
@@ -116,10 +121,23 @@ export default function ShiftForm() {
 
   const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims })
   const lastSavedSigRef = useRef('')
+  const pendingBalanceCheckRef = useRef(null)
+  const saveTimerRef = useRef(null)
+  const transferUiRef = useRef({ transferWallet, cashCommission, commissionRate })
 
   useEffect(() => {
     latestStateRef.current = { shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims }
   }, [shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims])
+
+  useEffect(() => {
+    transferUiRef.current = { transferWallet, cashCommission, commissionRate }
+  }, [transferWallet, cashCommission, commissionRate])
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    }
+  }, [])
 
   // --- SMS notification helper ---
   const dismissNotification = useCallback((tag) => {
@@ -136,10 +154,13 @@ export default function ShiftForm() {
       return [...prev, { id, message, type }]
     })
 
-    // Auto-dismiss after 3 seconds (3000ms)
-    setTimeout(() => {
-      dismissNotification(id)
-    }, 3000)
+    // Fraud alerts ('danger') stay sticky until manually dismissed
+    if (type !== 'danger') {
+      const ttl = type === 'warning' ? 6000 : 4000
+      setTimeout(() => {
+        dismissNotification(id)
+      }, ttl)
+    }
   }, [dismissNotification])
 
   const updateWallet = useCallback((i, field, value) => {
@@ -165,6 +186,24 @@ export default function ShiftForm() {
     setTimeout(() => setLastSaved(null), 2000)
     return true
   }, [pushNotification])
+
+  const scheduleSave = useCallback(() => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => {
+      saveNow({ onlyIfDirty: true })
+    }, 400)
+  }, [saveNow])
+
+  const applyWalletBalance = useCallback((walletIdx, updateSpec) => {
+    const current = latestStateRef.current.wallets
+    if (!current || !current[walletIdx]) return null
+    const calc = computeWalletBalanceUpdate(current[walletIdx], updateSpec)
+    const nextWallets = current.map((w, idx) => (idx === walletIdx ? calc.nextWallet : w))
+    latestStateRef.current = { ...latestStateRef.current, wallets: nextWallets }
+    setWallets(nextWallets)
+    scheduleSave()
+    return calc
+  }, [scheduleSave])
 
   // The floating "logout" button must save the open shift first, like the header one does.
   useBeforeSignOut(async () => { if (shift?.status === 'open') await saveNow() })
@@ -198,10 +237,12 @@ export default function ShiftForm() {
       {
         shiftId,
         employeeId: profileId,
-        sims,
-        wallets,
+        sims: latestStateRef.current.sims,
+        getWallets: () => latestStateRef.current.wallets,
+        pendingBalanceCheck: pendingBalanceCheckRef.current,
         onTransferUpdated: (transferId, newStatus, walletIdx, isIncoming, amount) => {
-          if (transferWallet === walletIdx) {
+          const ui = transferUiRef.current
+          if (ui.transferWallet === walletIdx) {
             loadTransfers(walletIdx)
           }
           if (newStatus === 'completed') {
@@ -209,8 +250,8 @@ export default function ShiftForm() {
               pushNotification(`📥 تم استلام ${amount} جنيه بنجاح`, 'success')
               dismissNotification('ussd_pending') // clear USSD waiting message
               // Auto-add cash commission to drawer if enabled
-              if (cashCommission && commissionRate) {
-                const commAmt = Number(commissionRate)
+              if (ui.cashCommission && ui.commissionRate) {
+                const commAmt = Number(ui.commissionRate)
                 if (commAmt > 0) {
                   supabase.from('drawer_movements').insert({
                     shift_id: shiftId,
@@ -239,31 +280,39 @@ export default function ShiftForm() {
             pushNotification('⚠️ أكثر من تحويل مطابق — يحتاج مراجعة يدوية', 'warning')
           }
         },
-        onBalanceUpdated: (walletIdx, newClosing) => {
-          setWallets(prev => {
-            const updated = [...prev]
-            if (updated[walletIdx]) {
-              updated[walletIdx] = { ...updated[walletIdx], closing: String(newClosing) }
-            }
-            return updated
-          })
+        onBalanceUpdated: (walletIdx, updateSpec) => {
+          applyWalletBalance(walletIdx, updateSpec)
         },
       }
     )
 
     if (result) {
       if (result.blocked) {
+        const amtPart = result.blocked.amount != null ? ` بمبلغ ${result.blocked.amount} جنيه` : ''
         pushNotification(
-          `🚫 تم حظر رسالة مزورة: ${result.blocked.amount} جنيه من "${result.blocked.sender}" — المرسل غير موثوق`,
+          `🚨 تحذير احتيال! تم رفض رسالة غير موثوقة من "${result.blocked.sender}"${amtPart} — لم يتم تعديل الرصيد`,
+          'danger'
+        )
+      } else if (result.skippedReason === 'wallet_mismatch') {
+        pushNotification(
+          `⚠️ وصلت رسالة رصيد (${result.amount} جنيه) لكن لا توجد محفظة مطابقة لشبكة المرسل`,
           'warning'
         )
-      } else if (result.category === 'balance') {
-        pushNotification(`💰 تحديث رصيد: الرصيد = ${result.amount} جنيه`, 'info')
+      } else if (result.category === 'balance' && result.amount != null) {
+        const wName = latestStateRef.current.wallets[result.walletIdx]?.wallet_name || 'المحفظة'
+        if (pendingBalanceCheckRef.current?.walletIndex === result.walletIdx) {
+          pendingBalanceCheckRef.current = null
+        }
+        if (result.appliedAsOpening) {
+          pushNotification(`✅ تم تسجيل رصيد البداية تلقائياً (${wName}): ${result.amount} جنيه`, 'success', `balance_${result.walletIdx}`)
+        } else if (!result.unchanged) {
+          pushNotification(`💰 تم تحديث رصيد النهاية (${wName}): ${result.amount} جنيه`, 'info', `balance_${result.walletIdx}`)
+        }
       }
       // Transfer confirmations are handled by onTransferUpdated above
       // Cashback, unknown, and promotional messages are silently saved to DB without notification
     }
-  }, [shiftId, profileId, sims, wallets, transferWallet, cashCommission, commissionRate, loadTransfers, pushNotification, dismissNotification])
+  }, [shiftId, profileId, loadTransfers, pushNotification, dismissNotification, applyWalletBalance])
 
   // Developer testing helper to simulate incoming SMS messages from the console
   useEffect(() => {
@@ -292,30 +341,27 @@ export default function ShiftForm() {
     })
 
     const ussdListenerPromise = Phone.addListener?.('ussdResponse', async (data) => {
-      const responseText = data.response
-      if (responseText && typeof window.pendingBalanceWalletIndex === 'number') {
-        const walletIndex = window.pendingBalanceWalletIndex
-        pushNotification('رد الشبكة: ' + responseText, 'info')
-        
-        // Extract numbers from response
-        const normalized = responseText.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
-        const match = normalized.match(/(?:EGP|egp|ج\.?م|جنيه|LE|le|رصيد.*)\s*([0-9]+(?:[.,][0-9]+)?)|([0-9]+(?:[.,][0-9]+)?)\s*(?:EGP|egp|ج\.?م|جنيه|LE|le)/i)
-        
-        let amountStr = null
-        if (match) amountStr = match[1] || match[2]
-        else {
-           const numberMatch = normalized.match(/([0-9]+(?:[.,][0-9]+)?)/)
-           if (numberMatch) amountStr = numberMatch[1]
-        }
+      const responseText = data?.response
+      const pending = pendingBalanceCheckRef.current
+      if (!responseText || !pending || pending.ussdHandled) return
+      if (Date.now() - pending.at > 120000) {
+        pendingBalanceCheckRef.current = null
+        return
+      }
 
-        if (amountStr) {
-           const amount = parseFloat(amountStr.replace(',', '.'))
-           if (!isNaN(amount)) {
-              updateWallet(walletIndex, 'opening', amount)
-              pushNotification(`✅ تم سحب الرصيد تلقائياً (${amount} جنيه) ووضعه في البداية`, 'success')
-           }
-        }
-        window.pendingBalanceWalletIndex = null // clear
+      const amount = extractBalanceAmount(responseText)
+      // Do NOT clear pendingBalanceCheckRef on intermediate dialogs like "تشغيل USSD..."
+      if (amount === null) return
+
+      const res = applyWalletBalance(pending.walletIndex, { type: 'balance_set', amount })
+      const wName = latestStateRef.current.wallets[pending.walletIndex]?.wallet_name || 'المحفظة'
+      pendingBalanceCheckRef.current = { ...pending, ussdHandled: true }
+      window.pendingBalanceWalletIndex = null
+
+      if (res?.setOpening) {
+        pushNotification(`✅ تم تسجيل رصيد البداية تلقائياً (${wName}): ${res.balanceAfter} جنيه`, 'success', `balance_${pending.walletIndex}`)
+      } else if (res) {
+        pushNotification(`💰 تم تحديث رصيد النهاية (${wName}): ${res.balanceAfter} جنيه`, 'info', `balance_${pending.walletIndex}`)
       }
     })
 
@@ -323,7 +369,7 @@ export default function ShiftForm() {
       listenerPromise?.then?.(h => h.remove()) 
       ussdListenerPromise?.then?.(h => h.remove())
     }
-  }, [handleSmsReceived, updateWallet, pushNotification])
+  }, [handleSmsReceived, applyWalletBalance, pushNotification])
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform() || !shift?.id) return
@@ -821,21 +867,14 @@ export default function ShiftForm() {
       shiftId: shift.id,
       simNumber: sim,
       walletIndex: transferWallet,
-      wallets,
+      wallets: latestStateRef.current.wallets,
     })
     if (result) {
       setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'completed', completed_at: result.completed_at || new Date().toISOString() } : t))
-      // Update wallet balance
-      const currentClosing = wallets[transferWallet]?.closing !== '' && wallets[transferWallet]?.closing != null
-        ? Number(wallets[transferWallet].closing)
-        : Number(wallets[transferWallet]?.opening || 0)
-      const newClosing = currentClosing - (Number(result.amount || 0) + Number(result.service_fee || 0))
-      setWallets(prev => {
-        const updated = [...prev]
-        if (updated[transferWallet]) {
-          updated[transferWallet] = { ...updated[transferWallet], closing: String(newClosing) }
-        }
-        return updated
+      applyWalletBalance(transferWallet, {
+        type: 'transfer_sent',
+        amount: result.amount,
+        serviceFee: result.service_fee,
       })
       pushNotification('✅ تم تأكيد التحويل يدوياً', 'success')
     } else {
@@ -868,37 +907,26 @@ export default function ShiftForm() {
       return
     }
     const ussdCode = '*9*13#'
-    
+    pendingBalanceCheckRef.current = { walletIndex, at: Date.now(), ussdHandled: false }
+    window.pendingBalanceWalletIndex = walletIndex
+
     if (window.Capacitor?.isNativePlatform()) {
       try {
-        pushNotification('جاري الاستعلام عن الرصيد...', 'info')
-        window.pendingBalanceWalletIndex = walletIndex // Store which wallet is being checked
+        pushNotification('جاري الاستعلام عن الرصيد...', 'info', `balance_${walletIndex}`)
         const result = await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex })
-        
-        if (result && result.response) {
-          pushNotification('رد الشبكة: ' + result.response, 'info')
-          
-          // Extract numbers from response
-          const normalized = result.response.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660))
-          
-          // Look for amount next to currency keywords
-          const match = normalized.match(/(?:EGP|egp|ج\.?م|جنيه|LE|le|رصيد.*)\s*([0-9]+(?:[.,][0-9]+)?)|([0-9]+(?:[.,][0-9]+)?)\s*(?:EGP|egp|ج\.?م|جنيه|LE|le)/i)
-          
-          let amountStr = null
-          if (match) {
-            amountStr = match[1] || match[2]
-          } else {
-             // Fallback: get the first decimal/integer found
-             const numberMatch = normalized.match(/([0-9]+(?:[.,][0-9]+)?)/)
-             if (numberMatch) amountStr = numberMatch[1]
-          }
 
-          if (amountStr) {
-             const amount = parseFloat(amountStr.replace(',', '.'))
-             if (!isNaN(amount)) {
-                updateWallet(walletIndex, 'opening', amount)
-                pushNotification(`✅ تم سحب الرصيد تلقائياً (${amount} جنيه) ووضعه في البداية`, 'success')
-             }
+        if (result && result.response) {
+          const amount = extractBalanceAmount(result.response)
+          if (amount !== null) {
+            const res = applyWalletBalance(walletIndex, { type: 'balance_set', amount })
+            const wName = latestStateRef.current.wallets[walletIndex]?.wallet_name || 'المحفظة'
+            pendingBalanceCheckRef.current = { walletIndex, at: Date.now(), ussdHandled: true }
+            window.pendingBalanceWalletIndex = null
+            if (res?.setOpening) {
+              pushNotification(`✅ تم تسجيل رصيد البداية تلقائياً (${wName}): ${res.balanceAfter} جنيه`, 'success', `balance_${walletIndex}`)
+            } else if (res) {
+              pushNotification(`💰 تم تحديث رصيد النهاية (${wName}): ${res.balanceAfter} جنيه`, 'info', `balance_${walletIndex}`)
+            }
           }
         }
       } catch (err) {
@@ -914,6 +942,38 @@ export default function ShiftForm() {
     if (!startTime) return null
     const start = new Date(startTime)
     return new Date(start.getTime() + 8 * 60 * 60 * 1000)
+  }
+
+  const renderNotifications = (extraStyle = {}) => {
+    if (notifications.length === 0) return null
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px', ...extraStyle }}>
+        {notifications.map(n => {
+          const palette = n.type === 'danger'
+            ? { bg: '#ffebee', color: '#b71c1c', border: '#e53935' }
+            : n.type === 'success'
+              ? { bg: '#e8f5e9', color: '#2e7d32', border: '#66bb6a' }
+              : n.type === 'warning'
+                ? { bg: '#fff8e1', color: '#f57f17', border: '#ffc107' }
+                : { bg: '#e3f2fd', color: '#1565c0', border: '#42a5f5' }
+          return (
+            <div key={n.id} style={{
+              padding: '14px 18px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              fontWeight: 'bold', fontSize: '15px',
+              backgroundColor: palette.bg,
+              color: palette.color,
+              border: `2px solid ${palette.border}`,
+            }}>
+              <span style={{ flex: 1, textAlign: 'right' }}>{n.message}</span>
+              <button onClick={() => setNotifications(prev => prev.filter(x => x.id !== n.id))}
+                style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', fontWeight: 'bold', paddingRight: '15px' }}>
+                ✕
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    )
   }
 
   if (loading) return <div style={styles.center}>جاري التحميل...</div>
@@ -1036,7 +1096,7 @@ export default function ShiftForm() {
             <div style={{ ...styles.walletInfoBox, backgroundColor: '#e8f5e9' }}>
               <p style={styles.walletInfoLabel}>الفرق</p>
               <p style={{ ...styles.walletInfoValue, color: '#2e7d32' }}>
-                {Number(wallet?.closing !== '' && wallet?.closing != null ? wallet.closing : (wallet?.opening || 0)) - (Number(wallet?.opening) || 0)}
+                {roundMoney(Number(wallet?.closing !== '' && wallet?.closing != null ? wallet.closing : (wallet?.opening || 0)) - (Number(wallet?.opening) || 0))}
               </p>
             </div>
           </div>
@@ -1127,25 +1187,7 @@ export default function ShiftForm() {
           )}
 
           {/* Persistent Notifications */}
-          {notifications.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px' }}>
-              {notifications.map(n => (
-                <div key={n.id} style={{
-                  padding: '14px 18px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  fontWeight: 'bold', fontSize: '16px',
-                  backgroundColor: n.type === 'success' ? '#e8f5e9' : n.type === 'warning' ? '#fff8e1' : '#e3f2fd',
-                  color: n.type === 'success' ? '#2e7d32' : n.type === 'warning' ? '#f57f17' : '#1565c0',
-                  border: `2px solid ${n.type === 'success' ? '#66bb6a' : n.type === 'warning' ? '#ffc107' : '#42a5f5'}`,
-                }}>
-                  <span style={{ flex: 1, textAlign: 'right' }}>{n.message}</span>
-                  <button onClick={() => setNotifications(prev => prev.filter(x => x.id !== n.id))}
-                    style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', fontWeight: 'bold', paddingRight: '15px' }}>
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+          {renderNotifications()}
 
           {/* العمليات السابقة (مجمعة حسب الشريحة) */}
           {transfers.length > 0 && (
@@ -1304,6 +1346,8 @@ export default function ShiftForm() {
           </button>
         ))}
       </div>
+
+      {renderNotifications({ padding: '10px 15px 0', marginBottom: 0 })}
 
       <div key={activeSection} style={styles.content}>
 
