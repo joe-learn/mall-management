@@ -208,3 +208,58 @@ test('resolveTargetWalletIndex routes by pending inquiry, matching carrier, mism
     { index: 2, mismatch: false }
   )
 })
+
+test('resolveTargetWalletIndex handles 10-slot swapped physical dual-SIM routing without corrupting removed wallets', () => {
+  const now = 2_000_000
+  const sims = [
+    '01011111111', // slot 0: removed Vodafone
+    '01111111111', // slot 1: removed Etisalat
+    '01022222222', // slot 2: active Vodafone in tray 0 (SIM 1)
+    '', '',
+    '01033333333', // slot 5 (محفظة 6): active Vodafone in tray 1 (SIM 2)
+    '', '', '', '',
+  ]
+  const physicalSlots = [null, null, 0, null, null, 1, null, null, null, null]
+
+  // SMS arrives on physical tray 0 (SIM 1) -> must route to محفظة 3 (index 2), NOT removed محفظة 1 (index 0)
+  assert.deepEqual(
+    resolveTargetWalletIndex({
+      walletSlot: 0,
+      simNumber: '01011111111',
+      network: 'vodafone',
+      sims,
+      physicalSlots,
+      isBalance: false,
+      now,
+    }),
+    { index: 2, mismatch: false }
+  )
+
+  // SMS arrives on physical tray 1 (SIM 2) -> must route to محفظة 6 (index 5)
+  assert.deepEqual(
+    resolveTargetWalletIndex({
+      walletSlot: 1,
+      simNumber: '',
+      network: 'vodafone',
+      sims,
+      physicalSlots,
+      isBalance: true,
+      now,
+    }),
+    { index: 5, mismatch: false }
+  )
+
+  // Etisalat SMS while only two Vodafone SIMs are inserted -> mismatch (do NOT touch removed Etisalat wallet!)
+  assert.deepEqual(
+    resolveTargetWalletIndex({
+      walletSlot: 0,
+      simNumber: '',
+      network: 'etisalat',
+      sims,
+      physicalSlots,
+      isBalance: true,
+      now,
+    }),
+    { index: null, mismatch: true }
+  )
+})

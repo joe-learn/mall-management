@@ -232,6 +232,7 @@ export function resolveTargetWalletIndex({
   simNumber,
   network,
   sims = [],
+  physicalSlots = [],
   pendingBalanceCheck = null,
   isBalance = false,
   now = Date.now(),
@@ -242,6 +243,7 @@ export function resolveTargetWalletIndex({
     return !network || !simNet || simNet === network
   }
   const inRange = (idx) => typeof idx === 'number' && idx >= 0 && idx < sims.length
+  const isActivePhysical = (idx) => physicalSlots[idx] === 0 || physicalSlots[idx] === 1
 
   // Priority 1: Active pending balance inquiry within 120 seconds matching carrier network
   if (
@@ -255,23 +257,48 @@ export function resolveTargetWalletIndex({
     return { index: pendingBalanceCheck.walletIndex, mismatch: false }
   }
 
-  // Priority 2: Exact SIM number match compatible with sender carrier
-  const cleanedIncomingSim = cleanSim(simNumber)
-  if (cleanedIncomingSim) {
+  // Priority 2: Active physical dual-SIM mapping (tray 0 = SIM 1, tray 1 = SIM 2)
+  if (walletSlot === 0 || walletSlot === 1) {
     for (let i = 0; i < sims.length; i++) {
-      if (cleanSim(sims[i]) === cleanedIncomingSim && isCompatible(sims[i])) {
+      if (physicalSlots[i] === walletSlot && cleanSim(sims[i]) && isCompatible(sims[i])) {
         return { index: i, mismatch: false }
       }
     }
   }
 
-  // Priority 3: Reported walletSlot if configured and compatible with sender carrier
+  // Priority 3: Exact SIM number match compatible with sender carrier (prefer active inserted SIM)
+  const cleanedIncomingSim = cleanSim(simNumber)
+  if (cleanedIncomingSim) {
+    let firstMatch = null
+    for (let i = 0; i < sims.length; i++) {
+      if (cleanSim(sims[i]) === cleanedIncomingSim && isCompatible(sims[i])) {
+        if (isActivePhysical(i)) return { index: i, mismatch: false }
+        if (firstMatch === null) firstMatch = i
+      }
+    }
+    if (firstMatch !== null) return { index: firstMatch, mismatch: false }
+  }
+
+  // Priority 4: Active inserted SIMs matching the sender carrier network
+  // (Prevents an SMS on a newly swapped SIM from corrupting a removed wallet of the same carrier)
+  const activeIndices = []
+  for (let i = 0; i < sims.length; i++) {
+    if (isActivePhysical(i) && cleanSim(sims[i])) activeIndices.push(i)
+  }
+  if (activeIndices.length > 0 && network) {
+    const activeMatches = activeIndices.filter(i => getNetworkFromSim(sims[i]) === network)
+    if (activeMatches.length > 0) {
+      return { index: activeMatches.includes(walletSlot) ? walletSlot : activeMatches[0], mismatch: false }
+    }
+  }
+
+  // Priority 5: Reported walletSlot if configured and compatible with sender carrier
   if (inRange(walletSlot) && cleanSim(sims[walletSlot]) && isCompatible(sims[walletSlot])) {
     return { index: walletSlot, mismatch: false }
   }
 
-  // Priority 4: Any configured SIM matching the sender carrier network
-  if (network) {
+  // Priority 6: Any configured SIM matching the sender carrier network (legacy fallback when no physicalSlots set)
+  if (network && activeIndices.length === 0) {
     const matches = []
     for (let i = 0; i < sims.length; i++) {
       if (getNetworkFromSim(sims[i]) === network) matches.push(i)
@@ -281,17 +308,17 @@ export function resolveTargetWalletIndex({
     }
   }
 
-  // Priority 5: No SIMs configured at all — fall back to clamped walletSlot
+  // Priority 7: No SIMs configured at all — fall back to clamped walletSlot
   if (sims.every(s => !cleanSim(s))) {
     const fallbackIdx = Math.max(0, Math.min(walletSlot ?? 0, Math.max(0, sims.length - 1)))
     return { index: fallbackIdx, mismatch: false }
   }
 
-  // Priority 6: Reported walletSlot is empty (no conflicting carrier configured on it)
-  if (inRange(walletSlot) && !cleanSim(sims[walletSlot])) {
+  // Priority 8: Reported walletSlot is empty (no conflicting carrier configured on it)
+  if (inRange(walletSlot) && !cleanSim(sims[walletSlot]) && activeIndices.length === 0) {
     return { index: walletSlot, mismatch: false }
   }
 
-  // All candidate slots belong to a different carrier than sender network
+  // All active/candidate slots belong to a different carrier than sender network
   return { index: null, mismatch: true }
 }

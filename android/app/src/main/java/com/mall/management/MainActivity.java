@@ -221,8 +221,10 @@ public class MainActivity extends BridgeActivity {
         }
 
         int simSlot = call.getInt("simSlot", 0);
+        int physicalSlot = call.getInt("physicalSlot", -1);
+        int dialSlot = (physicalSlot == 0 || physicalSlot == 1) ? physicalSlot : simSlot;
         boolean silent = call.getBoolean("silent", false);
-        sendUssdRequest(code, simSlot, silent, call);
+        sendUssdRequest(code, dialSlot, silent, call);
     }
 
     private void sendUssdRequest(String code, int simSlot, boolean silent, PluginCall call) {
@@ -367,8 +369,10 @@ public class MainActivity extends BridgeActivity {
             pendingUssdCall = null;
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 int simSlot = call.getInt("simSlot", 0);
+                int physicalSlot = call.getInt("physicalSlot", -1);
+                int dialSlot = (physicalSlot == 0 || physicalSlot == 1) ? physicalSlot : simSlot;
                 boolean silent = call.getBoolean("silent", false);
-                sendUssdRequest(call.getString("code"), simSlot, silent, call);
+                sendUssdRequest(call.getString("code"), dialSlot, silent, call);
             } else {
                 call.reject("CALL_PHONE permission denied");
             }
@@ -524,12 +528,28 @@ public class MainActivity extends BridgeActivity {
             SharedPreferences.Editor editor = prefs.edit().putString("active_shift_id", shiftId);
 
             if (sims != null) {
-                for (int i = 0; i < sims.length() && i < 5; i++) {
+                for (int i = 0; i < sims.length() && i < 10; i++) {
                     try {
                         editor.putString("sim_slot_" + i, sims.getString(i));
                     } catch (Exception ignored) {
                         editor.putString("sim_slot_" + i, "");
                     }
+                }
+            }
+
+            JSArray physicalSlots = call.getArray("physicalSlots");
+            if (physicalSlots != null) {
+                editor.putInt("physical_wallet_0", -1);
+                editor.putInt("physical_wallet_1", -1);
+                for (int i = 0; i < physicalSlots.length() && i < 10; i++) {
+                    try {
+                        if (!physicalSlots.isNull(i)) {
+                            int phys = physicalSlots.getInt(i);
+                            if (phys == 0 || phys == 1) {
+                                editor.putInt("physical_wallet_" + phys, i);
+                            }
+                        }
+                    } catch (Exception ignored) {}
                 }
             }
 

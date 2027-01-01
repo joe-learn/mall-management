@@ -24,13 +24,18 @@ const DEFAULT_FAWRY = [
   { machine_name: 'ممكن 2', opening: '', additions: '', collections: '', closing: '' },
 ]
 
-const DEFAULT_WALLETS = [
-  { wallet_name: 'محفظة 1', opening: '', closing: '' },
-  { wallet_name: 'محفظة 2', opening: '', closing: '' },
-  { wallet_name: 'محفظة 3', opening: '', closing: '' },
-  { wallet_name: 'محفظة 4', opening: '', closing: '' },
-  { wallet_name: 'محفظة 5', opening: '', closing: '' },
-]
+const TOTAL_SLOTS = 10
+const INITIAL_VISIBLE_SLOTS = 5
+
+const createDefaultWallets = () =>
+  Array.from({ length: TOTAL_SLOTS }, (_, i) => ({
+    wallet_name: `محفظة ${i + 1}`,
+    opening: '',
+    closing: '',
+  }))
+
+const createEmptySims = () => Array(TOTAL_SLOTS).fill('')
+const createEmptyPhysicalSlots = () => Array(TOTAL_SLOTS).fill(null)
 
 function getCairoToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date())
@@ -43,6 +48,7 @@ function buildSnapshotPayload(st) {
     (sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)),
     0
   )
+  const physArr = st.physicalSlots || []
   return {
     p_shift_id: st.shift.id,
     p_fawry: st.fawry.map(m => ({
@@ -56,23 +62,30 @@ function buildSnapshotPayload(st) {
       opening: Number(st.drawerOpening) || 0,
       closing: Number(st.drawerClosing) || 0,
     },
-    p_wallets: st.wallets.map(w => {
-      const openingNum = Number(w.opening) || 0
-      const closingNum = w.closing !== '' && w.closing != null ? (Number(w.closing) || 0) : openingNum
-      return {
-        wallet_name: w.wallet_name,
-        opening: openingNum,
-        closing: closingNum,
-      }
-    }),
+    p_wallets: st.wallets
+      .map((w, i) => ({ w, i }))
+      .filter(({ w, i }) => i < INITIAL_VISIBLE_SLOTS || st.sims[i] || w.opening !== '' || w.closing !== '' || physArr[i] != null)
+      .map(({ w }) => {
+        const openingNum = Number(w.opening) || 0
+        const closingNum = w.closing !== '' && w.closing != null ? (Number(w.closing) || 0) : openingNum
+        return {
+          wallet_name: w.wallet_name,
+          opening: openingNum,
+          closing: closingNum,
+        }
+      }),
     p_instagram: {
       opening: instaOpening,
       closing: instaOpening + instaNet,
     },
-    p_sims: st.sims.map((sim, i) => ({
-      slot_number: i + 1,
-      sim_number: sim || '',
-    })),
+    p_sims: st.sims
+      .map((sim, i) => ({ sim, i }))
+      .filter(({ sim, i }) => i < INITIAL_VISIBLE_SLOTS || sim || physArr[i] != null)
+      .map(({ sim, i }) => ({
+        slot_number: i + 1,
+        sim_number: sim || '',
+        physical_slot: physArr[i] === 0 || physArr[i] === 1 ? physArr[i] : null,
+      })),
   }
 }
 
@@ -112,7 +125,7 @@ export default function ShiftForm() {
   const [newMovement, setNewMovement] = useState({ type: 'in', amount: '', description: '' })
   const [editingMovement, setEditingMovement] = useState(null)
 
-  const [wallets, setWallets] = useState(() => DEFAULT_WALLETS.map(w => ({ ...w })))
+  const [wallets, setWallets] = useState(createDefaultWallets)
 
   const [instagram, setInstagram] = useState({ opening: '', closing: '' })
   const [instapayTransactions, setInstapayTransactions] = useState([])
@@ -121,11 +134,13 @@ export default function ShiftForm() {
   const [instapayType, setInstapayType] = useState('in') // 'in' for receive, 'out' for send
   const [addCommissionToDrawer, setAddCommissionToDrawer] = useState(false)
   const [instapayCommission, setInstapayCommission] = useState('5')
-  const [sims, setSims] = useState(['', '', '', '', ''])
+  const [sims, setSims] = useState(createEmptySims)
+  const [physicalSlots, setPhysicalSlots] = useState(createEmptyPhysicalSlots)
+  const [showMoreSims, setShowMoreSims] = useState(false)
   const [lastSaved, setLastSaved] = useState(null)
   const [smsPermissionDenied, setSmsPermissionDenied] = useState(false)
 
-  const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, branchCommission })
+  const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, physicalSlots, branchCommission })
   const lastSavedSigRef = useRef('')
   const pendingBalanceCheckRef = useRef(null)
   const saveTimerRef = useRef(null)
@@ -134,8 +149,8 @@ export default function ShiftForm() {
   const transferUiRef = useRef({ transferWallet, cashCommission, commissionRate })
 
   useEffect(() => {
-    latestStateRef.current = { shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, branchCommission }
-  }, [shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, branchCommission])
+    latestStateRef.current = { shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, physicalSlots, branchCommission }
+  }, [shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims, physicalSlots, branchCommission])
 
   useEffect(() => {
     transferUiRef.current = { transferWallet, cashCommission, commissionRate }
@@ -259,6 +274,7 @@ export default function ShiftForm() {
         shiftId,
         employeeId: profileId,
         sims: latestStateRef.current.sims,
+        physicalSlots: latestStateRef.current.physicalSlots,
         getWallets: () => latestStateRef.current.wallets,
         pendingBalanceCheck: pendingBalanceCheckRef.current,
         getReceiveCommission: (amt) => {
@@ -389,7 +405,7 @@ export default function ShiftForm() {
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform() || !shift?.id) return
-    Phone.setShiftContext?.({ shiftId: shift.id, sims }).catch(() => {})
+    Phone.setShiftContext?.({ shiftId: shift.id, sims, physicalSlots }).catch(() => {})
 
     Phone.drainPendingSms?.().then(async ({ events }) => {
       const pending = JSON.parse(events || '[]')
@@ -398,7 +414,7 @@ export default function ShiftForm() {
         await handleSmsReceived(sms)
       }
     }).catch(() => {})
-  }, [shift?.id, sims, handleSmsReceived])
+  }, [shift?.id, sims, physicalSlots, handleSmsReceived])
 
   useEffect(() => {
     if (!shift?.id || shift?.status !== 'open') return
@@ -431,9 +447,10 @@ export default function ShiftForm() {
     const nextDrawerClosing = data.drawer ? (data.drawer.closing === 0 ? '' : (data.drawer.closing ?? '')) : ''
     const nextMovements = data.movements || []
 
-    let nextWallets = DEFAULT_WALLETS.map(w => ({ ...w }))
+    const defaultWallets = createDefaultWallets()
+    let nextWallets = defaultWallets
     if (data.wallets?.length) {
-      nextWallets = DEFAULT_WALLETS.map(def => {
+      nextWallets = defaultWallets.map(def => {
         const found = data.wallets.find(w => w.wallet_name === def.wallet_name)
         if (found) {
           return {
@@ -454,8 +471,25 @@ export default function ShiftForm() {
         }
       : { opening: '', closing: '' }
 
-    const nextSims = ['', '', '', '', '']
-    ;(data.sims || []).forEach(s => { nextSims[s.slot_number - 1] = s.sim_number || '' })
+    const nextSims = createEmptySims()
+    const nextPhysical = createEmptyPhysicalSlots()
+    const hasExplicitPhysical = (data.sims || []).some(s => s.physical_slot === 0 || s.physical_slot === 1)
+    ;(data.sims || []).forEach(s => {
+      const idx = (s.slot_number || 0) - 1
+      if (idx >= 0 && idx < TOTAL_SLOTS) {
+        nextSims[idx] = s.sim_number || ''
+        if (s.physical_slot === 0 || s.physical_slot === 1) {
+          nextPhysical[idx] = s.physical_slot
+        }
+      }
+    })
+    if (!hasExplicitPhysical) {
+      if (nextSims[0]) nextPhysical[0] = 0
+      if (nextSims[1]) nextPhysical[1] = 1
+    }
+    const hasExtraSlots = nextSims.some((s, idx) => idx >= INITIAL_VISIBLE_SLOTS && !!s)
+      || nextWallets.some((w, idx) => idx >= INITIAL_VISIBLE_SLOTS && (w.opening !== '' || w.closing !== ''))
+      || nextPhysical.some((p, idx) => idx >= INITIAL_VISIBLE_SLOTS && p != null)
     const nextInstapay = data.instapay || []
 
     setFawry(nextFawry)
@@ -465,6 +499,8 @@ export default function ShiftForm() {
     setWallets(nextWallets)
     setInstagram(nextInstagram)
     setSims(nextSims)
+    setPhysicalSlots(nextPhysical)
+    setShowMoreSims(hasExtraSlots)
     setInstapayTransactions(nextInstapay)
     setBranchCommission({
       ...DEFAULT_BRANCH_COMMISSION,
@@ -480,6 +516,7 @@ export default function ShiftForm() {
       instagram: nextInstagram,
       instapayTransactions: nextInstapay,
       sims: nextSims,
+      physicalSlots: nextPhysical,
     }))
   }, [pushNotification])
 
@@ -547,10 +584,12 @@ export default function ShiftForm() {
         setFawry(DEFAULT_FAWRY.map(m => ({ ...m })))
         setDrawerOpening(''); setDrawerClosing('')
         setMovements([])
-        setWallets(DEFAULT_WALLETS.map(w => ({ ...w })))
+        setWallets(createDefaultWallets())
         setInstagram({ opening: '', closing: '' })
         setInstapayTransactions([])
-        setSims(['', '', '', '', ''])
+        setSims(createEmptySims())
+        setPhysicalSlots(createEmptyPhysicalSlots())
+        setShowMoreSims(false)
         lastSavedSigRef.current = ''
         alert('⏰ تم إغلاق الوردية تلقائياً بعد 8 ساعات و10 دقائق')
       }
@@ -574,31 +613,104 @@ export default function ShiftForm() {
 
   function updateFawry(i, field, value) { const u = [...fawry]; u[i][field] = value; setFawry(u) }
 
+  function getAutoPhysicalSlot(slotIdx, nextNumber, currentSims, currentPhysical) {
+    if (!nextNumber) return null
+    if (currentPhysical[slotIdx] === 0 || currentPhysical[slotIdx] === 1) return currentPhysical[slotIdx]
+    if (!currentSims[slotIdx]) {
+      if (!currentPhysical.includes(0)) return 0
+      if (!currentPhysical.includes(1)) return 1
+    }
+    return null
+  }
+
+  async function assignPhysicalSlot(slotIdx, targetPhysical) {
+    if (!shift?.id) return
+    const prevPhys = latestStateRef.current.physicalSlots
+    const currentSims = latestStateRef.current.sims
+    const nextPhys = [...prevPhys]
+    let swappedIdx = -1
+
+    if (targetPhysical === 0 || targetPhysical === 1) {
+      for (let idx = 0; idx < TOTAL_SLOTS; idx++) {
+        if (idx !== slotIdx && nextPhys[idx] === targetPhysical) {
+          nextPhys[idx] = null
+          swappedIdx = idx
+        }
+      }
+    }
+    nextPhys[slotIdx] = targetPhysical
+
+    const rows = [
+      { shift_id: shift.id, slot_number: slotIdx + 1, sim_number: currentSims[slotIdx] || '', physical_slot: nextPhys[slotIdx] },
+    ]
+    if (swappedIdx !== -1) {
+      rows.push({
+        shift_id: shift.id,
+        slot_number: swappedIdx + 1,
+        sim_number: currentSims[swappedIdx] || '',
+        physical_slot: null,
+      })
+    }
+
+    const { error } = await supabase.from('sim_numbers').upsert(rows, { onConflict: 'shift_id,slot_number' })
+    if (error) {
+      pushNotification('⚠️ تعذر تحديث مكان الشريحة: ' + error.message, 'warning', 'sim_error')
+      return
+    }
+
+    latestStateRef.current = { ...latestStateRef.current, physicalSlots: nextPhys }
+    setPhysicalSlots(nextPhys)
+    if (targetPhysical === 0 || targetPhysical === 1) {
+      const trayLabel = targetPhysical === 0 ? 'SIM 1' : 'SIM 2'
+      const swappedNote = swappedIdx !== -1
+        ? ` — ومحفظة ${swappedIdx + 1} اتنقلت لحالة محفوظة بكل أرقامها`
+        : ''
+      pushNotification(`✅ تم تعيين محفظة ${slotIdx + 1} على ${trayLabel}${swappedNote}`, 'success', 'sim_swap')
+    } else {
+      pushNotification(`💾 محفظة ${slotIdx + 1} أصبحت محفوظة (متشالة) بكل أرقامها لنهاية الوردية`, 'info', 'sim_swap')
+    }
+  }
+
   async function saveSim(i, value) {
-    const normalized = value.replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x0660)
+    const normalized = toLatinDigits(value)
+    const currentSims = latestStateRef.current.sims
+    const currentPhys = latestStateRef.current.physicalSlots
+    const nextPhysVal = getAutoPhysicalSlot(i, normalized, currentSims, currentPhys)
     const { error } = await supabase.from('sim_numbers').upsert(
-      { shift_id: shift?.id, slot_number: i + 1, sim_number: normalized },
+      { shift_id: shift?.id, slot_number: i + 1, sim_number: normalized, physical_slot: nextPhysVal },
       { onConflict: 'shift_id,slot_number' }
     )
     if (error) {
       alert('تعذر حفظ رقم الشريحة: ' + error.message)
       return false
     }
-    const u = [...sims]; u[i] = normalized; setSims(u)
+    const nextSims = [...currentSims]; nextSims[i] = normalized
+    const nextPhys = [...currentPhys]; nextPhys[i] = nextPhysVal
+    latestStateRef.current = { ...latestStateRef.current, sims: nextSims, physicalSlots: nextPhys }
+    setSims(nextSims)
+    setPhysicalSlots(nextPhys)
     return true
   }
 
   async function deleteSim(i) {
-    if (!window.confirm('هل تريد حذف رقم الشريحة؟')) return
+    const hasBalance = wallets[i]?.opening !== '' || wallets[i]?.closing !== ''
+    const confirmMsg = hasBalance
+      ? 'الشريحة دي ليها أرصدة مسجلة في الوردية!\nلو شلتها من الموبايل مش محتاج تحذفها — اختار "محفوظة (متشالة)" عشان تفضل أرقامها محفوظة لنهاية الوردية.\n\nمتأكد إنك عاوز تمسح رقم الشريحة؟'
+      : 'هل تريد حذف رقم الشريحة؟'
+    if (!window.confirm(confirmMsg)) return
     const { error } = await supabase.from('sim_numbers').upsert(
-      { shift_id: shift.id, slot_number: i + 1, sim_number: '' },
+      { shift_id: shift.id, slot_number: i + 1, sim_number: '', physical_slot: null },
       { onConflict: 'shift_id,slot_number' }
     )
     if (error) {
       alert('تعذر حذف رقم الشريحة: ' + error.message)
       return
     }
-    const u = [...sims]; u[i] = ''; setSims(u)
+    const nextSims = [...sims]; nextSims[i] = ''
+    const nextPhys = [...physicalSlots]; nextPhys[i] = null
+    latestStateRef.current = { ...latestStateRef.current, sims: nextSims, physicalSlots: nextPhys }
+    setSims(nextSims)
+    setPhysicalSlots(nextPhys)
   }
 
   async function addMovement() {
@@ -874,7 +986,11 @@ export default function ShiftForm() {
           )
           if (!proceed) return
         }
-        const result = await Phone.sendUssd({ code: ussdCode, simSlot: transferWallet })
+        const result = await Phone.sendUssd({
+          code: ussdCode,
+          simSlot: transferWallet,
+          physicalSlot: physicalSlots[transferWallet] ?? -1,
+        })
         if (result.fallback) {
           pushNotification('تم إرسال كود USSD — في انتظار تأكيد SMS', 'info', 'ussd_pending')
         } else if (result.response) {
@@ -981,7 +1097,12 @@ export default function ShiftForm() {
     if (window.Capacitor?.isNativePlatform()) {
       try {
         pushNotification('جاري الاستعلام عن الرصيد...', 'info', `balance_${walletIndex}`)
-        const result = await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex, silent: true })
+        const result = await Phone.sendUssd({
+          code: ussdCode,
+          simSlot: walletIndex,
+          physicalSlot: physicalSlots[walletIndex] ?? -1,
+          silent: true,
+        })
 
         let handledDirectly = false
         if (result && result.response) {
@@ -1652,15 +1773,35 @@ export default function ShiftForm() {
             )}
             {wallets.map((wallet, i) => {
               const sim = sims[i]
+              const phys = physicalSlots[i]
+              const hasData = !!sim || wallet.opening !== '' || wallet.closing !== '' || phys != null
+              if (i >= INITIAL_VISIBLE_SLOTS && !showMoreSims && !hasData) return null
               const network = getNetworkInfo(sim)
+              const physBadge = !sim
+                ? null
+                : phys === 0
+                  ? { label: 'SIM 1', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
+                  : phys === 1
+                    ? { label: 'SIM 2', bg: '#e3f2fd', color: '#1565c0', border: '#90caf9' }
+                    : { label: 'محفوظة', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' }
               return (
                 <div key={i} style={{ ...styles.card, boxShadow: `inset -4px 0 0 ${network?.color || C.blue}, 0 4px 15px ${network?.color || C.blue}30` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                    <p style={styles.machineName}>{wallet.wallet_name}</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <p style={styles.machineName}>{wallet.wallet_name}</p>
+                      {physBadge && (
+                        <span style={{
+                          padding: '2px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: '700',
+                          backgroundColor: physBadge.bg, color: physBadge.color, border: `1px solid ${physBadge.border}`,
+                        }}>
+                          {physBadge.label}
+                        </span>
+                      )}
+                    </div>
                     {sim ? (
                       <div style={{ backgroundColor: network?.color || C.blue, padding: '6px 14px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {network?.logo && <img src={network.logo} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />}
-                        <span style={{ color: '#fff', fontSize: '14px', fontWeight: 'bold' }}>{sim}</span>
+                        <span dir="ltr" style={{ color: '#fff', fontSize: '14px', fontWeight: 'bold' }}>{sim}</span>
                       </div>
                     ) : (
                       <span style={{ fontSize: '13px', color: '#aaa' }}>مفيش رقم</span>
@@ -1692,6 +1833,18 @@ export default function ShiftForm() {
                 </div>
               )
             })}
+            <button
+              type="button"
+              onClick={() => setShowMoreSims(prev => !prev)}
+              style={{
+                width: '100%', padding: '12px', borderRadius: '12px',
+                border: '2px dashed var(--primary)', backgroundColor: '#eef2ff',
+                color: 'var(--primary)', fontWeight: '800', fontSize: '15px',
+                cursor: 'pointer', marginTop: '4px',
+              }}
+            >
+              {showMoreSims ? 'إخفاء المحافظ الإضافية' : 'عرض المزيد (+5 محافظ)'}
+            </button>
           </div>
         )}
 
@@ -1916,10 +2069,13 @@ export default function ShiftForm() {
         {activeSection === 'sims' && (
           <div>
             <h3 style={styles.sectionTitle}>أرقام الشرائح</h3>
-            <p style={{ fontSize: '14px', color: '#888', marginBottom: '12px' }}>كل رقم مرتبط بالمحفظة المقابلة تلقائي</p>
-            {sims.map((sim, i) => {
+            <p style={{ fontSize: '13px', color: '#475569', backgroundColor: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: '10px', padding: '10px 12px', marginBottom: '12px', lineHeight: '1.6' }}>
+              تقدر تبدّل الشرائح في الموبايل خلال الوردية: سجّل الشريحة الجديدة في خانة فاضية وحدد مكانها (<strong>SIM 1</strong> أو <strong>SIM 2</strong>) — الشرائح القديمة بتفضل محفوظة بكل أرقامها لحد نهاية الوردية.
+            </p>
+            {(showMoreSims ? sims : sims.slice(0, INITIAL_VISIBLE_SLOTS)).map((sim, i) => {
               const network = getNetworkInfo(sim)
               const isEditing = editingSim === i
+              const phys = physicalSlots[i]
               return (
                 <div key={i} style={{ ...styles.card, boxShadow: `inset -4px 0 0 ${network?.color || C.blue}, var(--shadow-sm)` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
@@ -1939,15 +2095,22 @@ export default function ShiftForm() {
                           const normalized = toLatinDigits(e.target.value)
                           setEditingSimValue(normalized)
                           if (normalized.length >= 11) {
+                            const currentSims = latestStateRef.current.sims
+                            const currentPhys = latestStateRef.current.physicalSlots
+                            const nextPhysVal = getAutoPhysicalSlot(i, normalized, currentSims, currentPhys)
                             supabase.from('sim_numbers').upsert(
-                              { shift_id: shift.id, slot_number: i + 1, sim_number: normalized },
+                              { shift_id: shift.id, slot_number: i + 1, sim_number: normalized, physical_slot: nextPhysVal },
                               { onConflict: 'shift_id,slot_number' }
                             ).then(({ error }) => {
                               if (error) {
                                 pushNotification('⚠️ تعذر حفظ رقم الشريحة: ' + error.message, 'warning', 'sim_error')
                               }
                             })
-                            const u = [...sims]; u[i] = normalized; setSims(u)
+                            const nextSims = [...currentSims]; nextSims[i] = normalized
+                            const nextPhys = [...currentPhys]; nextPhys[i] = nextPhysVal
+                            latestStateRef.current = { ...latestStateRef.current, sims: nextSims, physicalSlots: nextPhys }
+                            setSims(nextSims)
+                            setPhysicalSlots(nextPhys)
                           }
                         }}
                         autoFocus />
@@ -1963,17 +2126,63 @@ export default function ShiftForm() {
                       </div>
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-                      <p style={{ fontSize: '20px', fontWeight: 'bold', color: sim ? '#333' : '#aaa', minWidth: 0 }}>{sim || 'اضغط إضافة'}</p>
-                      <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
-                        <button style={styles.editBtn} onClick={() => { setEditingSim(i); setEditingSimValue(sim) }}>{sim ? 'تعديل' : 'إضافة'}</button>
-                        {sim && <button style={styles.deleteBtn} onClick={() => deleteSim(i)}>حذف</button>}
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                        <p dir="ltr" style={{ fontSize: '20px', fontWeight: 'bold', color: sim ? '#333' : '#aaa', minWidth: 0 }}>{sim || 'اضغط إضافة'}</p>
+                        <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                          <button style={styles.editBtn} onClick={() => { setEditingSim(i); setEditingSimValue(sim) }}>{sim ? 'تعديل' : 'إضافة'}</button>
+                          {sim && <button style={styles.deleteBtn} onClick={() => deleteSim(i)}>حذف</button>}
+                        </div>
                       </div>
+                      {sim && (
+                        <div style={{ display: 'flex', gap: '6px', marginTop: '10px', flexWrap: 'wrap' }}>
+                          {[
+                            { val: 0, label: 'SIM 1', activeBg: '#2e7d32', activeBorder: '#2e7d32' },
+                            { val: 1, label: 'SIM 2', activeBg: '#1565c0', activeBorder: '#1565c0' },
+                            { val: null, label: 'محفوظة (متشالة)', activeBg: '#475569', activeBorder: '#475569' },
+                          ].map(opt => {
+                            const isActive = opt.val === null ? (phys !== 0 && phys !== 1) : phys === opt.val
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() => assignPhysicalSlot(i, opt.val)}
+                                style={{
+                                  flex: 1,
+                                  minWidth: '92px',
+                                  padding: '6px 8px',
+                                  borderRadius: '8px',
+                                  fontSize: '12px',
+                                  fontWeight: '700',
+                                  cursor: 'pointer',
+                                  border: `1.5px solid ${isActive ? opt.activeBorder : '#cbd5e1'}`,
+                                  backgroundColor: isActive ? opt.activeBg : '#f8fafc',
+                                  color: isActive ? '#fff' : '#475569',
+                                }}
+                              >
+                                {opt.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
               )
             })}
+            <button
+              type="button"
+              onClick={() => setShowMoreSims(prev => !prev)}
+              style={{
+                width: '100%', padding: '12px', borderRadius: '12px',
+                border: '2px dashed var(--primary)', backgroundColor: '#eef2ff',
+                color: 'var(--primary)', fontWeight: '800', fontSize: '15px',
+                cursor: 'pointer', marginTop: '4px',
+              }}
+            >
+              {showMoreSims ? 'إخفاء الشرائح الإضافية' : 'عرض المزيد (+5 شرائح)'}
+            </button>
           </div>
         )}
       </div>

@@ -162,19 +162,29 @@ public class SmsReceiver extends BroadcastReceiver {
     }
 
     /**
-     * Resolve which wallet slot (0-4) received the SMS using subscription ID.
+     * Resolve which wallet slot (0-9) received the SMS using subscription ID
+     * and the active physical dual-SIM mapping saved from JS.
      */
     static int resolveWalletSlot(Context context, int subscriptionId) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
+        int physSlot = -1;
         if (subscriptionId >= 0) {
             int mapped = prefs.getInt("subscription_slot_" + subscriptionId, -1);
-            if (mapped >= 0 && mapped < 5) return mapped;
+            if (mapped >= 0 && mapped < 10) physSlot = mapped;
+        }
+        if (physSlot < 0) {
+            physSlot = subscriptionId >= 0
+                ? Math.max(0, Math.min(subscriptionId, 9))
+                : 0;
         }
 
-        return subscriptionId >= 0
-            ? Math.max(0, Math.min(subscriptionId, 4))
-            : 0;
+        if (physSlot == 0 || physSlot == 1) {
+            int mappedWallet = prefs.getInt("physical_wallet_" + physSlot, -1);
+            if (mappedWallet >= 0 && mappedWallet < 10) return mappedWallet;
+        }
+
+        return physSlot;
     }
 
     /**

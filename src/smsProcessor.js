@@ -218,14 +218,15 @@ export async function processSms(sms, context) {
         simNumber: sms.simNumber,
         network,
         sims: sims || [],
+        physicalSlots: context.physicalSlots || [],
         pendingBalanceCheck: context.pendingBalanceCheck,
         isBalance: category === 'balance',
       })
-    : { index: Math.max(0, Math.min(walletSlot ?? 0, 4)), mismatch: false }
+    : { index: Math.max(0, Math.min(walletSlot ?? 0, 9)), mismatch: false }
 
   const storedWalletIndex = target.index != null
-    ? Math.max(0, Math.min(target.index, 4))
-    : Math.max(0, Math.min(walletSlot ?? 0, 4))
+    ? Math.max(0, Math.min(target.index, 9))
+    : Math.max(0, Math.min(walletSlot ?? 0, 9))
   const simNumber = (target.index != null ? sims?.[target.index] : '') || sms.simNumber || sims?.[walletSlot] || ''
 
   const savedCategory = isFinancialCategory && !senderIsTrusted ? 'rejected_untrusted' : category
