@@ -42,8 +42,9 @@ async function authenticate(admin: ReturnType<typeof adminClient>, req: Request)
   const { data, error } = await admin.auth.getUser(token);
   if (error || !data?.user) return null;
   const { data: profile } = await admin
-    .from("users").select("id, role, email").eq("id", data.user.id).maybeSingle();
-  return profile ?? null;
+    .from("users").select("id, role, email, is_active").eq("id", data.user.id).maybeSingle();
+  if (!profile || profile.is_active === false) return null;
+  return profile;
 }
 
 // 8+ characters with at least one letter and one number. Easy to type, hard to guess.
@@ -120,7 +121,7 @@ Deno.serve(async (req: Request) => {
 
       // New accounts must choose their own password on first login.
       const { error: insErr } = await admin.from("users").insert({
-        id: created.user.id, name, email, role, branch_id, must_change_password: true,
+        id: created.user.id, name, email, role, branch_id, must_change_password: true, is_active: true,
       });
       if (insErr) {
         await admin.auth.admin.deleteUser(created.user.id); // rollback, no orphan login
@@ -168,6 +169,11 @@ Deno.serve(async (req: Request) => {
       const active = body.active === true;
       const { error } = await admin.auth.admin.updateUserById(id, { ban_duration: active ? "none" : "876000h" });
       if (error) return json({ error: error.message }, 500);
+      const { error: rowErr } = await admin.from("users").update({ is_active: active }).eq("id", id);
+      if (rowErr) {
+        await admin.auth.admin.updateUserById(id, { ban_duration: active ? "876000h" : "none" });
+        return json({ error: "تعذر تحديث حالة الحساب: " + rowErr.message }, 500);
+      }
       return json({ ok: true, active });
     }
 

@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabase'
 import { manageStaff } from '../staffApi'
 import { useBackHandler } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
 import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
 import { useAuth } from '../context/AuthContext'
+import { buildShiftsCsv, downloadCsv } from '../utils/exportCsv'
 
 const C = {
   blue: 'var(--primary)',
@@ -34,24 +35,52 @@ export default function AdminDashboard() {
   const [auditLogs, setAuditLogs] = useState([])
   const [auditLoading, setAuditLoading] = useState(false)
 
+  const [alerts, setAlerts] = useState([])
+  const [alertsLoading, setAlertsLoading] = useState(false)
+  const [alertFilter, setAlertFilter] = useState('')
+
+  const [showBranchMgr, setShowBranchMgr] = useState(false)
+  const [newBranch, setNewBranch] = useState({ name: '', location: '' })
+  const [editingBranch, setEditingBranch] = useState(null)
+
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [hasMoreShifts, setHasMoreShifts] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [report, setReport] = useState(null)
+
   // Phone Back / the floating back button closes the shift-details screen.
   useBackHandler(!!shiftDetails, () => { setShiftDetails(null); setProfit(null) })
 
-  useEffect(() => {
-    fetchBranches()
-    fetchEmployees()
+  const fetchReport = useCallback(async (branchId, from, to) => {
+    const { data, error } = await supabase.rpc('get_branch_report', {
+      p_branch_id: branchId || null,
+      p_date_from: from || null,
+      p_date_to: to || null,
+    })
+    if (!error && data) {
+      setReport(data)
+    }
   }, [])
 
-  async function fetchBranches() {
-    const { data } = await supabase.from('branches').select('*')
+  const fetchBranches = useCallback(async () => {
+    const { data } = await supabase.from('branches').select('*').order('name')
     setBranches(data || [])
     setLoading(false)
-  }
+  }, [])
 
-  async function fetchEmployees() {
-    const { data } = await supabase.from('users').select('*, branches(name)')
+  const fetchEmployees = useCallback(async () => {
+    const { data } = await supabase.from('users').select('*, branches(name)').order('created_at')
     setEmployees(data || [])
-  }
+  }, [])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchBranches()
+    fetchEmployees()
+    fetchReport(null, '', '')
+  }, [fetchBranches, fetchEmployees, fetchReport])
 
   async function fetchAuditLogs() {
     setAuditLoading(true)
@@ -64,22 +93,102 @@ export default function AdminDashboard() {
     setAuditLoading(false)
   }
 
-  async function fetchShifts(branchId) {
-    setSelectedBranch(branchId)
-    setSelectedShift(null)
-    setShiftDetails(null)
-    setProfit(null)
+  async function fetchAlerts(eventType = alertFilter) {
+    setAlertsLoading(true)
+    const { data, error } = await supabase.rpc('list_system_logs', {
+      p_limit: 50,
+      p_event_type: eventType || null,
+    })
+    if (error) {
+      alert('تعذر تحميل التنبيهات: ' + error.message)
+    } else {
+      setAlerts(data || [])
+    }
+    setAlertsLoading(false)
+  }
+
+  async function addBranch() {
+    const name = newBranch.name.trim()
+    if (!name) { alert('اكتب اسم الفرع'); return }
+    const { error } = await supabase.from('branches').insert({
+      name,
+      location: newBranch.location.trim() || null,
+    })
+    if (error) { alert('تعذر إضافة الفرع: ' + error.message); return }
+    setNewBranch({ name: '', location: '' })
+    fetchBranches()
+    fetchReport(selectedBranch, dateFrom, dateTo)
+  }
+
+  async function saveEditBranch() {
+    const name = editingBranch.name.trim()
+    if (!name) { alert('اكتب اسم الفرع'); return }
+    const { error } = await supabase.from('branches').update({
+      name,
+      location: (editingBranch.location || '').trim() || null,
+    }).eq('id', editingBranch.id)
+    if (error) { alert('تعذر تعديل الفرع: ' + error.message); return }
+    setEditingBranch(null)
+    fetchBranches()
+    fetchEmployees()
+  }
+
+  async function resetEmployeePassword(emp) {
+    const pw = window.prompt(`اكتب كلمة سر مؤقتة لـ ${emp.name} (8 حروف أو أكثر):`)
+    if (!pw) return
+    if (pw.length < 8) { alert('كلمة السر لازم تكون 8 حروف على الأقل'); return }
+    const { error } = await manageStaff({ action: 'set_password', id: emp.id, password: pw })
+    if (error) { alert('حصل خطأ: ' + error); return }
+    alert('تم تغيير كلمة السر ✅ (هيطلب منه اختيار كلمة سر جديدة عند الدخول)')
+    fetchEmployees()
+  }
+
+  async function toggleEmployeeActive(emp) {
+    const nextActive = emp.is_active === false
+    const msg = nextActive
+      ? `تفعيل حساب ${emp.name}؟`
+      : `إيقاف حساب ${emp.name} فوراً؟ (هيفقد الوصول للنظام لحظياً بدون حذف أي سجل)`
+    if (!window.confirm(msg)) return
+    const { error } = await manageStaff({ action: 'set_active', id: emp.id, active: nextActive })
+    if (error) { alert('حصل خطأ: ' + error); return }
+    alert(nextActive ? 'تم تفعيل الحساب ✅' : 'تم إيقاف الحساب فوراً ✅')
+    fetchEmployees()
+  }
+
+  async function fetchShifts(branchId, opts = {}) {
+    const from = opts.from !== undefined ? opts.from : dateFrom
+    const to = opts.to !== undefined ? opts.to : dateTo
+    const st = opts.status !== undefined ? opts.status : statusFilter
+    const append = opts.append === true
+    const offset = append ? shifts.length : 0
+
+    if (!append) {
+      setSelectedBranch(branchId)
+      setSelectedShift(null)
+      setShiftDetails(null)
+      setProfit(null)
+    } else {
+      setLoadingMore(true)
+    }
+
     const { data, error } = await supabase.rpc('list_branch_shifts', {
       p_branch_id: branchId,
       p_limit: 30,
-      p_offset: 0,
+      p_offset: offset,
+      p_date_from: from || null,
+      p_date_to: to || null,
+      p_status: st || null,
     })
+    setLoadingMore(false)
     if (error) {
       alert('تعذر تحميل الورديات: ' + error.message)
-      setShifts([])
+      if (!append) setShifts([])
       return
     }
-    setShifts(data || [])
+    const rows = data || []
+    setHasMoreShifts(rows.length === 30)
+    setShifts(prev => (append ? [...prev, ...rows] : rows))
+    if (!append) fetchReport(branchId, from, to)
   }
 
   async function loadShiftDetails(shift) {
@@ -544,10 +653,15 @@ export default function AdminDashboard() {
         {[
           { key: 'branches', label: 'الفروع' },
           { key: 'employees', label: 'الموظفين' },
+          { key: 'alerts', label: 'التنبيهات' },
           { key: 'audit', label: 'سجل التدقيق' },
         ].map(t => (
-          <button key={t.key} onClick={() => { setActiveTab(t.key); if (t.key === 'audit') fetchAuditLogs() }}
-            style={{ ...styles.tab, ...(activeTab === t.key ? styles.activeTab : {}) }}>
+          <button key={t.key} onClick={() => {
+            setActiveTab(t.key)
+            if (t.key === 'audit') fetchAuditLogs()
+            if (t.key === 'alerts') fetchAlerts()
+          }}
+            style={{ ...styles.tab, ...(activeTab === t.key ? styles.activeTab : {}), fontSize: '13px', padding: '10px 10px' }}>
             {t.label}
           </button>
         ))}
@@ -557,7 +671,52 @@ export default function AdminDashboard() {
 
         {activeTab === 'branches' && (
           <div>
-            <h3 style={styles.sectionTitle}>اختار الفرع</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ ...styles.sectionTitle, marginBottom: 0 }}>اختار الفرع</h3>
+              <button style={{ ...styles.editBtn, minHeight: '36px' }} onClick={() => setShowBranchMgr(v => !v)}>
+                {showBranchMgr ? 'إخفاء الإدارة' : 'إدارة الفروع'}
+              </button>
+            </div>
+
+            {showBranchMgr && (
+              <div style={styles.card}>
+                <p style={{ fontWeight: '800', fontSize: '14px', color: 'var(--slate-800)', margin: 0 }}>إضافة فرع جديد</p>
+                <input style={styles.input} placeholder="اسم الفرع" value={newBranch.name}
+                  onChange={e => setNewBranch({ ...newBranch, name: e.target.value })} />
+                <input style={styles.input} placeholder="الموقع (اختياري)" value={newBranch.location}
+                  onChange={e => setNewBranch({ ...newBranch, location: e.target.value })} />
+                <button style={styles.addBtn} className="shimmer-btn" onClick={addBranch}>إضافة فرع</button>
+                {branches.length > 0 && (
+                  <div style={{ borderTop: '1px solid var(--slate-200)', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {branches.map(b => (
+                      <div key={b.id}>
+                        {editingBranch?.id === b.id ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            <input style={styles.input} value={editingBranch.name}
+                              onChange={e => setEditingBranch({ ...editingBranch, name: e.target.value })} />
+                            <input style={styles.input} placeholder="الموقع (اختياري)" value={editingBranch.location || ''}
+                              onChange={e => setEditingBranch({ ...editingBranch, location: e.target.value })} />
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                              <button style={styles.saveEditBtn} className="shimmer-btn" onClick={saveEditBranch}>حفظ</button>
+                              <button style={styles.cancelBtn} onClick={() => setEditingBranch(null)}>إلغاء</button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                            <div>
+                              <p style={{ fontWeight: '700', fontSize: '14px', margin: 0 }}>{b.name}</p>
+                              {b.location && <p style={{ fontSize: '12px', color: 'var(--slate-500)', margin: 0 }}>{b.location}</p>}
+                            </div>
+                            <button style={styles.editBtn} onClick={() => setEditingBranch({ ...b })}>تعديل</button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div style={styles.branchGrid}>
               {branches.map(b => (
                 <button key={b.id} onClick={() => fetchShifts(b.id)}
@@ -565,6 +724,85 @@ export default function AdminDashboard() {
                   {b.name}
                 </button>
               ))}
+            </div>
+
+            {report && (
+              <div style={{ ...styles.card, marginTop: '16px', background: 'linear-gradient(135deg, #eef2ff 0%, #ffffff 100%)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <p style={{ fontWeight: '800', fontSize: '14px', color: 'var(--slate-800)', margin: 0 }}>
+                    {selectedBranch ? 'ملخص الفرع' : 'ملخص كل الفروع'}
+                  </p>
+                  <span style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '600' }}>
+                    {report.total_shifts} وردية ({report.open_shifts} مفتوحة)
+                  </span>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div style={styles.detailItem}>
+                    <p style={styles.detailLabel}>إجمالي صافي الربح</p>
+                    <p style={{ ...styles.detailValue, color: Number(report.total_profit) >= 0 ? C.green : C.red }}>
+                      <span dir="ltr">{Number(report.total_profit || 0).toLocaleString('en-US')}</span> ج
+                    </p>
+                  </div>
+                  <div style={styles.detailItem}>
+                    <p style={styles.detailLabel}>التحويلات المكتملة</p>
+                    <p style={{ ...styles.detailValue, color: C.blue }}>
+                      <span dir="ltr">{Number(report.transfers_completed_total || 0).toLocaleString('en-US')}</span> ج
+                    </p>
+                  </div>
+                </div>
+                {!selectedBranch && report.by_branch?.length > 0 && (
+                  <div style={{ borderTop: '1px solid var(--slate-200)', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {report.by_branch.map(br => (
+                      <div key={br.branch_id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                        <span style={{ fontWeight: '700', color: 'var(--slate-700)' }}>{br.branch_name} ({br.shifts_count})</span>
+                        <span style={{ fontWeight: '800', color: Number(br.total_profit) >= 0 ? C.green : C.red }} dir="ltr">
+                          {Number(br.total_profit || 0).toLocaleString('en-US')} ج
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={styles.card}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>من تاريخ</label>
+                  <input style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} type="date" value={dateFrom}
+                    onChange={e => setDateFrom(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>إلى تاريخ</label>
+                  <input style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} type="date" value={dateTo}
+                    onChange={e => setDateTo(e.target.value)} />
+                </div>
+              </div>
+              <select style={{ ...styles.input, padding: '8px 10px', fontSize: '14px' }} value={statusFilter}
+                onChange={e => setStatusFilter(e.target.value)}>
+                <option value="">كل الحالات</option>
+                <option value="open">مفتوحة</option>
+                <option value="closed">مغلقة</option>
+              </select>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button style={{ ...styles.saveEditBtn, padding: '10px' }} className="shimmer-btn"
+                  onClick={() => {
+                    if (selectedBranch) fetchShifts(selectedBranch, { from: dateFrom, to: dateTo, status: statusFilter })
+                    else fetchReport(null, dateFrom, dateTo)
+                  }}>تطبيق الفلتر</button>
+                <button style={{ ...styles.cancelBtn, padding: '10px' }}
+                  onClick={() => {
+                    setDateFrom(''); setDateTo(''); setStatusFilter('')
+                    if (selectedBranch) fetchShifts(selectedBranch, { from: '', to: '', status: '' })
+                    else fetchReport(null, '', '')
+                  }}>مسح</button>
+                {shifts.length > 0 && (
+                  <button style={{ ...styles.editBtn, minHeight: '40px' }}
+                    onClick={() => downloadCsv(`shifts-${selectedBranch || 'all'}.csv`, buildShiftsCsv(shifts))}>
+                    تصدير CSV
+                  </button>
+                )}
+              </div>
             </div>
 
             {shifts.length > 0 && (
@@ -622,6 +860,13 @@ export default function AdminDashboard() {
                     )}
                   </div>
                 ))}
+                {hasMoreShifts && (
+                  <button style={{ ...styles.addBtn, backgroundColor: 'var(--slate-700)', marginTop: '8px' }}
+                    disabled={loadingMore}
+                    onClick={() => fetchShifts(selectedBranch, { append: true })}>
+                    {loadingMore ? 'جاري التحميل...' : 'تحميل المزيد'}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -677,16 +922,33 @@ export default function AdminDashboard() {
                     </div>
                   </div>
                 ) : (
-                  <div style={{ ...styles.employeeCard, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ minWidth: 0 }}>
-                      <p style={styles.employeeName}>{e.name}</p>
-                      <p style={styles.employeeInfo}>
-                        {e.branches?.name} — {e.role === 'admin' ? 'أدمن' : e.role === 'branch_manager' ? 'مدير فرع' : 'موظف'}
-                      </p>
+                  <div style={{ ...styles.employeeCard, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <p style={styles.employeeName}>{e.name}</p>
+                        <p style={styles.employeeInfo}>
+                          {e.branches?.name} — {e.role === 'admin' ? 'أدمن' : e.role === 'branch_manager' ? 'مدير فرع' : 'موظف'}
+                        </p>
+                      </div>
+                      <span style={{
+                        padding: '3px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '700', flexShrink: 0,
+                        backgroundColor: e.is_active === false ? '#ffebee' : '#e8f5e9',
+                        color: e.is_active === false ? C.red : C.green,
+                      }}>
+                        {e.is_active === false ? 'موقوف' : 'نشط'}
+                      </span>
                     </div>
                     {e.role !== 'admin' && (
-                      <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         <button style={styles.editBtn} className="shimmer-btn" onClick={() => setEditingEmployee({ ...e })}>تعديل</button>
+                        <button style={{ ...styles.editBtn, backgroundColor: '#f59e0b', color: '#fff' }} onClick={() => resetEmployeePassword(e)}>كلمة سر</button>
+                        <button style={{
+                          ...styles.editBtn,
+                          backgroundColor: e.is_active === false ? C.green : '#64748b',
+                          color: '#fff',
+                        }} onClick={() => toggleEmployeeActive(e)}>
+                          {e.is_active === false ? 'تفعيل' : 'إيقاف'}
+                        </button>
                         <button style={styles.deleteBtn} className="shimmer-btn-red" onClick={() => deleteEmployee(e.id)}>حذف</button>
                       </div>
                     )}
@@ -694,6 +956,62 @@ export default function AdminDashboard() {
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {activeTab === 'alerts' && (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ ...styles.sectionTitle, marginBottom: 0 }}>تنبيهات الرسائل والأخطاء</h3>
+              <button style={{ ...styles.editBtn, minHeight: '38px' }} onClick={() => fetchAlerts(alertFilter)} disabled={alertsLoading}>
+                {alertsLoading ? 'جاري التحديث...' : 'تحديث'}
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', marginBottom: '12px', paddingBottom: '4px' }}>
+              {[
+                { key: '', label: 'الكل' },
+                { key: 'fraud_attempt', label: 'احتيال' },
+                { key: 'orphan_sms', label: 'غير مطابق' },
+                { key: 'transfer_ambiguous', label: 'غامض' },
+                { key: 'error', label: 'أخطاء' },
+              ].map(f => (
+                <button key={f.key} onClick={() => { setAlertFilter(f.key); fetchAlerts(f.key) }}
+                  style={{
+                    padding: '6px 12px', borderRadius: '16px', border: '1px solid var(--slate-200)', cursor: 'pointer',
+                    fontSize: '13px', fontWeight: '700', whiteSpace: 'nowrap',
+                    backgroundColor: alertFilter === f.key ? C.blue : '#fff',
+                    color: alertFilter === f.key ? '#fff' : 'var(--slate-700)',
+                  }}>
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            {alertsLoading && alerts.length === 0 && <p style={styles.emptyText}>جاري التحميل...</p>}
+            {!alertsLoading && alerts.length === 0 && <p style={styles.emptyText}>مفيش تنبيهات</p>}
+            {alerts.map(a => {
+              const sevMap = {
+                fraud_attempt: { label: 'محاولة احتيال', bg: '#ffebee', color: '#c62828' },
+                error: { label: 'خطأ', bg: '#ffebee', color: '#c62828' },
+                orphan_sms: { label: 'رسالة غير مطابقة', bg: '#fff8e1', color: '#f57f17' },
+                transfer_ambiguous: { label: 'تحويل غامض', bg: '#fff8e1', color: '#f57f17' },
+              }
+              const sev = sevMap[a.event_type] || { label: a.event_type, bg: '#e3f2fd', color: '#1565c0' }
+              return (
+                <div key={a.id} style={styles.detailCard}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span style={{ backgroundColor: sev.bg, color: sev.color, padding: '2px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '700' }}>
+                      {sev.label}
+                    </span>
+                    <span style={{ color: 'var(--slate-400)', fontSize: '12px' }}>
+                      {new Date(a.created_at).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short' })}
+                    </span>
+                  </div>
+                  {a.description && <p style={{ color: 'var(--slate-800)', fontSize: '13px', margin: '8px 0 4px', fontWeight: '600' }}>{a.description}</p>}
+                  <p style={{ color: 'var(--slate-500)', fontSize: '12px', margin: 0 }}>
+                    {a.sim_number ? `شريحة: ${a.sim_number} — ` : ''}بواسطة: {a.actor_name || 'النظام'}
+                  </p>
+                </div>
+              )
+            })}
           </div>
         )}
         {activeTab === 'audit' && (

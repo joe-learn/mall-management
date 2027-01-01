@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { useBackHandler } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
 import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
+import { buildShiftsCsv, downloadCsv } from '../utils/exportCsv'
 
 const C = {
   blue: 'var(--primary)',
@@ -21,30 +22,54 @@ export default function BranchManagerDashboard() {
   const [profit, setProfit] = useState(null)
   const [loading, setLoading] = useState(true)
   const [detailsTab, setDetailsTab] = useState('fawry')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [report, setReport] = useState(null)
 
   // Phone Back / the floating back button closes the shift-details screen.
   useBackHandler(!!shiftDetails, () => { setShiftDetails(null); setProfit(null) })
 
-  const fetchBranchShifts = useCallback(async () => {
-    setLoading(true)
+  const fetchReport = useCallback(async (from, to) => {
+    const { data, error } = await supabase.rpc('get_branch_report', {
+      p_branch_id: profile.branch_id,
+      p_date_from: from || null,
+      p_date_to: to || null,
+    })
+    if (!error && data) setReport(data)
+  }, [profile.branch_id])
+
+  const fetchBranchShifts = useCallback(async ({ from = '', to = '', status = '', offset = 0, append = false } = {}) => {
+    if (append) setLoadingMore(true)
+    else setLoading(true)
+
     const { data, error } = await supabase.rpc('list_branch_shifts', {
       p_branch_id: profile.branch_id,
       p_limit: 30,
-      p_offset: 0,
+      p_offset: offset,
+      p_date_from: from || null,
+      p_date_to: to || null,
+      p_status: status || null,
     })
     if (error) {
       alert('تعذر تحميل الورديات: ' + error.message)
-      setShifts([])
+      if (!append) setShifts([])
     } else {
-      setShifts(data || [])
+      const rows = data || []
+      setHasMore(rows.length === 30)
+      setShifts(prev => (append ? [...prev, ...rows] : rows))
     }
     setLoading(false)
+    setLoadingMore(false)
   }, [profile.branch_id])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchBranchShifts()
-  }, [fetchBranchShifts])
+    fetchReport('', '')
+  }, [fetchBranchShifts, fetchReport])
 
   async function loadShiftDetails(shift) {
     setSelectedShift(shift.id)
@@ -301,9 +326,71 @@ export default function BranchManagerDashboard() {
 
       <div style={{ padding: '16px' }}>
         <h3 style={styles.sectionTitle}>ورديات فرعك</h3>
-        <p style={{ color: '#888', fontSize: '14px', marginBottom: '16px' }}>{profile?.branches?.name}</p>
+        <p style={{ color: '#888', fontSize: '14px', marginBottom: '12px' }}>{profile?.branches?.name}</p>
 
-        {shifts.length === 0 && <p style={{ textAlign: 'center', color: '#aaa', padding: '40px' }}>مفيش ورديات النهارده</p>}
+        {report && (
+          <div style={{ ...styles.detailCard, background: 'linear-gradient(135deg, #eef2ff 0%, #ffffff 100%)', marginBottom: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <p style={{ fontWeight: '800', fontSize: '14px', color: 'var(--slate-800)', margin: 0 }}>ملخص الفرع</p>
+              <span style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '600' }}>
+                {report.total_shifts} وردية ({report.open_shifts} مفتوحة)
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={styles.detailItem}>
+                <p style={styles.detailLabel}>صافي الربح</p>
+                <p style={{ ...styles.detailValue, color: Number(report.total_profit) >= 0 ? C.green : C.red }}>
+                  <span dir="ltr">{Number(report.total_profit || 0).toLocaleString('en-US')}</span> ج
+                </p>
+              </div>
+              <div style={styles.detailItem}>
+                <p style={styles.detailLabel}>التحويلات المكتملة</p>
+                <p style={{ ...styles.detailValue, color: C.blue }}>
+                  <span dir="ltr">{Number(report.transfers_completed_total || 0).toLocaleString('en-US')}</span> ج
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div style={{ ...styles.detailCard, display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <div>
+              <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>من تاريخ</label>
+              <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+                style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1.5px solid var(--slate-200)' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '12px', color: 'var(--slate-500)', fontWeight: '700' }}>إلى تاريخ</label>
+              <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+                style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1.5px solid var(--slate-200)' }} />
+            </div>
+          </div>
+          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}
+            style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1.5px solid var(--slate-200)', backgroundColor: '#fff' }}>
+            <option value="">كل الحالات</option>
+            <option value="open">مفتوحة</option>
+            <option value="closed">مغلقة</option>
+          </select>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button onClick={() => { fetchBranchShifts({ from: dateFrom, to: dateTo, status: statusFilter }); fetchReport(dateFrom, dateTo) }}
+              style={{ flex: 1, padding: '10px', backgroundColor: C.blue, color: '#fff', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer' }}>
+              تطبيق
+            </button>
+            <button onClick={() => { setDateFrom(''); setDateTo(''); setStatusFilter(''); fetchBranchShifts(); fetchReport('', '') }}
+              style={{ flex: 1, padding: '10px', backgroundColor: 'var(--slate-200)', color: 'var(--slate-700)', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer' }}>
+              مسح
+            </button>
+            {shifts.length > 0 && (
+              <button onClick={() => downloadCsv(`branch-shifts.csv`, buildShiftsCsv(shifts))}
+                style={{ padding: '10px 14px', backgroundColor: 'var(--primary-light)', color: C.blue, border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer' }}>
+                CSV
+              </button>
+            )}
+          </div>
+        </div>
+
+        {shifts.length === 0 && <p style={{ textAlign: 'center', color: '#aaa', padding: '40px' }}>مفيش ورديات</p>}
 
         {shifts.map(s => (
           <div key={s.id} style={{ ...styles.shiftCard, ...(selectedShift === s.id ? { borderRight: `4px solid ${C.blue}` } : {}) }}>
@@ -348,13 +435,23 @@ export default function BranchManagerDashboard() {
                     alert('تعذر إغلاق الوردية: ' + error.message)
                     return
                   }
-                  fetchBranchShifts()
+                  fetchBranchShifts({ from: dateFrom, to: dateTo, status: statusFilter })
+                  fetchReport(dateFrom, dateTo)
                 }}>
                 إغلاق الوردية
               </button>
             )}
           </div>
         ))}
+
+        {hasMore && (
+          <button
+            disabled={loadingMore}
+            onClick={() => fetchBranchShifts({ from: dateFrom, to: dateTo, status: statusFilter, offset: shifts.length, append: true })}
+            style={{ width: '100%', padding: '12px', backgroundColor: 'var(--slate-700)', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: '700', cursor: 'pointer', marginTop: '8px' }}>
+            {loadingMore ? 'جاري التحميل...' : 'تحميل المزيد'}
+          </button>
+        )}
       </div>
     </div>
   )

@@ -15,18 +15,26 @@ export function AuthProvider({ children }) {
         .select('*, branches(name)')
         .eq('id', userId)
         .maybeSingle()
+      if (data && data.is_active === false) {
+        await supabase.auth.signOut()
+        setProfile(null)
+        setUser(null)
+        return 'suspended'
+      }
       setProfile(data || null)
+      return data ? 'ok' : 'missing'
     } catch (e) {
       console.log(e)
       setProfile(null)
+      return 'error'
     }
   }
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
       if (session?.user) {
-        await fetchProfile(session.user.id)
-        setUser(session.user)
+        const status = await fetchProfile(session.user.id)
+        if (status !== 'suspended') setUser(session.user)
       } else {
         setUser(null)
         setProfile(null)

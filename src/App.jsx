@@ -1,13 +1,21 @@
+import { Suspense, lazy } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import Login from './pages/Login'
-import ShiftForm from './pages/ShiftForm'
-import AdminDashboard from './pages/AdminDashboard'
-import BranchManagerDashboard from './pages/BranchManagerDashboard'
-import ChangePassword from './pages/ChangePassword'
 import AccessibilityButton from './components/AccessibilityButton'
 import IdleLogout from './components/IdleLogout'
 import { homeFor } from './routes'
+
+const Login = lazy(() => import('./pages/Login'))
+const ShiftForm = lazy(() => import('./pages/ShiftForm'))
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'))
+const BranchManagerDashboard = lazy(() => import('./pages/BranchManagerDashboard'))
+const ChangePassword = lazy(() => import('./pages/ChangePassword'))
+
+const PageLoader = (
+  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', fontSize: '18px' }}>
+    جاري التحميل...
+  </div>
+)
 
 function PrivateRoute({ children, roles = [] }) {
   const { user, profile, loading } = useAuth()
@@ -39,26 +47,28 @@ function AppRoutes() {
   const getHome = () => homeFor(profile)
 
   return (
-    <Routes>
-      <Route path="/login" element={!user ? <Login /> : <Navigate to={getHome()} replace />} />
-      <Route path="/change-password" element={user ? <ChangePassword /> : <Navigate to="/login" replace />} />
-      <Route path="/shift" element={
-        <PrivateRoute roles={['employee']}>
-          <ShiftForm />
-        </PrivateRoute>
-      } />
-      <Route path="/admin" element={
-        <PrivateRoute roles={['admin']}>
-          <AdminDashboard />
-        </PrivateRoute>
-      } />
-      <Route path="/branch" element={
-        <PrivateRoute roles={['branch_manager']}>
-          <BranchManagerDashboard />
-        </PrivateRoute>
-      } />
-      <Route path="*" element={<Navigate to={!user ? '/login' : getHome()} replace />} />
-    </Routes>
+    <Suspense fallback={PageLoader}>
+      <Routes>
+        <Route path="/login" element={!user ? <Login /> : <Navigate to={getHome()} replace />} />
+        <Route path="/change-password" element={user ? <ChangePassword /> : <Navigate to="/login" replace />} />
+        <Route path="/shift" element={
+          <PrivateRoute roles={['employee']}>
+            <ShiftForm />
+          </PrivateRoute>
+        } />
+        <Route path="/admin" element={
+          <PrivateRoute roles={['admin']}>
+            <AdminDashboard />
+          </PrivateRoute>
+        } />
+        <Route path="/branch" element={
+          <PrivateRoute roles={['branch_manager']}>
+            <BranchManagerDashboard />
+          </PrivateRoute>
+        } />
+        <Route path="*" element={<Navigate to={!user ? '/login' : getHome()} replace />} />
+      </Routes>
+    </Suspense>
   )
 }
 
