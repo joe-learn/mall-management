@@ -13,16 +13,68 @@ import { PhoneIcon, WalletIcon, ArrowUpIcon, ArrowDownIcon, TrashIcon, CheckCirc
 
 const Phone = registerPlugin('Phone')
 
+const DEFAULT_FAWRY = [
+  { machine_name: 'فوري رئيسي', opening: '', additions: '', collections: '', closing: '' },
+  { machine_name: 'فوري هواء', opening: '', additions: '', collections: '', closing: '' },
+  { machine_name: 'كاش اوت', opening: '', additions: '', collections: '', closing: '' },
+  { machine_name: 'ممكن 1', opening: '', additions: '', collections: '', closing: '' },
+  { machine_name: 'ممكن 2', opening: '', additions: '', collections: '', closing: '' },
+]
+
+const DEFAULT_WALLETS = [
+  { wallet_name: 'محفظة 1', opening: '', closing: '' },
+  { wallet_name: 'محفظة 2', opening: '', closing: '' },
+  { wallet_name: 'محفظة 3', opening: '', closing: '' },
+  { wallet_name: 'محفظة 4', opening: '', closing: '' },
+  { wallet_name: 'محفظة 5', opening: '', closing: '' },
+]
+
 function getCairoToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date())
+}
+
+function buildSnapshotPayload(st) {
+  if (!st.shift?.id) return null
+  const instaOpening = Number(st.instagram.opening) || 0
+  const instaNet = st.instapayTransactions.reduce(
+    (sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)),
+    0
+  )
+  return {
+    p_shift_id: st.shift.id,
+    p_fawry: st.fawry.map(m => ({
+      machine_name: m.machine_name,
+      opening: Number(m.opening) || 0,
+      additions: Number(m.additions) || 0,
+      collections: Number(m.collections) || 0,
+      closing: Number(m.closing) || 0,
+    })),
+    p_drawer: {
+      opening: Number(st.drawerOpening) || 0,
+      closing: Number(st.drawerClosing) || 0,
+    },
+    p_wallets: st.wallets.map(w => ({
+      wallet_name: w.wallet_name,
+      opening: Number(w.opening) || 0,
+      closing: Number(w.closing) || 0,
+    })),
+    p_instagram: {
+      opening: instaOpening,
+      closing: instaOpening + instaNet,
+    },
+    p_sims: st.sims.map((sim, i) => ({
+      slot_number: i + 1,
+      sim_number: sim || '',
+    })),
+  }
 }
 
 export default function ShiftForm() {
   const { profile, signOut } = useAuth()
   const [shift, setShift] = useState(null)
+  const [todayShiftCount, setTodayShiftCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [activeSection, setActiveSection] = useState('fawry')
-  const autoSaveTimer = useRef(null)
   const [currentTime, setCurrentTime] = useState(new Date())
   const [transferWallet, setTransferWallet] = useState(null)
   const [transferAmount, setTransferAmount] = useState('')
@@ -36,21 +88,13 @@ export default function ShiftForm() {
   useBackHandler(transferWallet !== null, () => {
     setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setPendingTransfer(null)
   })
-  // The floating "logout" button must save the open shift first, like the header one does.
-  useBeforeSignOut(async () => { if (shift?.status === 'open') await saveNow() })
   const [notifications, setNotifications] = useState([]) // Persistent SMS notifications
   const [expandedSmsId, setExpandedSmsId] = useState(null) // ID of transfer whose SMS is expanded
   const [isCalling, setIsCalling] = useState(false) // Prevent double clicks on call button
   const [cashCommission, setCashCommission] = useState(false) // Toggle: commission received in cash
   const [commissionRate, setCommissionRate] = useState('5') // Default commission amount per transfer
 
-  const [fawry, setFawry] = useState([
-    { machine_name: 'فوري رئيسي', opening: '', additions: '', collections: '', closing: '' },
-    { machine_name: 'فوري هواء', opening: '', additions: '', collections: '', closing: '' },
-    { machine_name: 'كاش اوت', opening: '', additions: '', collections: '', closing: '' },
-    { machine_name: 'ممكن 1', opening: '', additions: '', collections: '', closing: '' },
-    { machine_name: 'ممكن 2', opening: '', additions: '', collections: '', closing: '' },
-  ])
+  const [fawry, setFawry] = useState(() => DEFAULT_FAWRY.map(m => ({ ...m })))
 
   const [drawerOpening, setDrawerOpening] = useState('')
   const [drawerClosing, setDrawerClosing] = useState('')
@@ -58,13 +102,7 @@ export default function ShiftForm() {
   const [newMovement, setNewMovement] = useState({ type: 'in', amount: '', description: '' })
   const [editingMovement, setEditingMovement] = useState(null)
 
-  const [wallets, setWallets] = useState([
-    { wallet_name: 'محفظة 1', opening: '', closing: '' },
-    { wallet_name: 'محفظة 2', opening: '', closing: '' },
-    { wallet_name: 'محفظة 3', opening: '', closing: '' },
-    { wallet_name: 'محفظة 4', opening: '', closing: '' },
-    { wallet_name: 'محفظة 5', opening: '', closing: '' },
-  ])
+  const [wallets, setWallets] = useState(() => DEFAULT_WALLETS.map(w => ({ ...w })))
 
   const [instagram, setInstagram] = useState({ opening: '', closing: '' })
   const [instapayTransactions, setInstapayTransactions] = useState([])
@@ -75,10 +113,20 @@ export default function ShiftForm() {
   const [instapayCommission, setInstapayCommission] = useState('5')
   const [sims, setSims] = useState(['', '', '', '', ''])
   const [lastSaved, setLastSaved] = useState(null)
-  const [isDefaultDialer, setIsDefaultDialer] = useState(null)
+
+  const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims })
+  const lastSavedSigRef = useRef('')
+
+  useEffect(() => {
+    latestStateRef.current = { shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims }
+  }, [shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims])
 
   // --- SMS notification helper ---
-  function pushNotification(message, type = 'info', tag = null) {
+  const dismissNotification = useCallback((tag) => {
+    setNotifications(prev => prev.filter(n => n.id !== tag))
+  }, [])
+
+  const pushNotification = useCallback((message, type = 'info', tag = null) => {
     const id = tag || (Date.now() + Math.random())
     setNotifications(prev => {
       // If tag provided, replace existing notification with same tag
@@ -92,25 +140,64 @@ export default function ShiftForm() {
     setTimeout(() => {
       dismissNotification(id)
     }, 3000)
-  }
-  function dismissNotification(tag) {
-    setNotifications(prev => prev.filter(n => n.id !== tag))
-  }
+  }, [dismissNotification])
 
   const updateWallet = useCallback((i, field, value) => {
     setWallets(prev => prev.map((w, idx) => (idx === i ? { ...w, [field]: value } : w)))
   }, [])
 
+  const saveNow = useCallback(async ({ onlyIfDirty = false } = {}) => {
+    const st = latestStateRef.current
+    if (!st.shift?.id || st.shift?.status !== 'open') return true
+    const payload = buildSnapshotPayload(st)
+    if (!payload) return true
+    const sig = JSON.stringify(payload)
+    if (onlyIfDirty && sig === lastSavedSigRef.current) return true
+
+    const { error } = await supabase.rpc('save_shift_snapshot', payload)
+    if (error) {
+      console.error('[saveNow]', error)
+      pushNotification('⚠️ تعذر حفظ البيانات: ' + error.message, 'warning', 'save_error')
+      return false
+    }
+    lastSavedSigRef.current = sig
+    setLastSaved(new Date())
+    setTimeout(() => setLastSaved(null), 2000)
+    return true
+  }, [pushNotification])
+
+  // The floating "logout" button must save the open shift first, like the header one does.
+  useBeforeSignOut(async () => { if (shift?.status === 'open') await saveNow() })
+
+  const shiftId = shift?.id
+  const profileId = profile?.id
+
+  const loadTransfers = useCallback(async (walletIndex) => {
+    if (!shiftId) return
+    const { data, error } = await supabase
+      .from('transfers')
+      .select('*, sms_transactions!transfers_sms_id_fkey(body)')
+      .eq('shift_id', shiftId)
+      .eq('wallet_index', walletIndex)
+      .order('created_at', { ascending: false })
+    if (error) {
+      console.error('[loadTransfers]', error)
+      pushNotification('⚠️ تعذر تحميل التحويلات: ' + error.message, 'warning', 'transfers_error')
+      return
+    }
+    setTransfers(data || [])
+  }, [shiftId, pushNotification])
+
   // --- Handle incoming SMS through the processor ---
   const handleSmsReceived = useCallback(async (sms) => {
-    if (!shift?.id || !profile?.id) return
-    if (sms.shiftId && sms.shiftId !== shift.id) return
+    if (!shiftId || !profileId) return
+    if (sms.shiftId && sms.shiftId !== shiftId) return
 
     const result = await processSms(
       { sender: sms.sender, body: sms.body, walletSlot: sms.walletSlot, simNumber: sms.simNumber, trusted: sms.trusted },
       {
-        shiftId: shift.id,
-        employeeId: profile.id,
+        shiftId,
+        employeeId: profileId,
         sims,
         wallets,
         onTransferUpdated: (transferId, newStatus, walletIdx, isIncoming, amount) => {
@@ -126,7 +213,7 @@ export default function ShiftForm() {
                 const commAmt = Number(commissionRate)
                 if (commAmt > 0) {
                   supabase.from('drawer_movements').insert({
-                    shift_id: shift.id,
+                    shift_id: shiftId,
                     type: 'in',
                     amount: commAmt,
                     description: `عمولة كاش على استلام ${amount} ج.م`,
@@ -176,7 +263,7 @@ export default function ShiftForm() {
       // Transfer confirmations are handled by onTransferUpdated above
       // Cashback, unknown, and promotional messages are silently saved to DB without notification
     }
-  }, [shift?.id, profile?.id, sims, wallets, transferWallet, cashCommission, commissionRate])
+  }, [shiftId, profileId, sims, wallets, transferWallet, cashCommission, commissionRate, loadTransfers, pushNotification, dismissNotification])
 
   // Developer testing helper to simulate incoming SMS messages from the console
   useEffect(() => {
@@ -197,10 +284,6 @@ export default function ShiftForm() {
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform()) return
-
-    Phone.getDialerStatus?.()
-      .then(r => setIsDefaultDialer(r.isDefault))
-      .catch(() => Phone.isDefaultDialer?.().then(r => setIsDefaultDialer(r.isDefault)).catch(() => {}))
 
     Phone.requestSmsPermissions?.().catch(() => {})
 
@@ -240,7 +323,7 @@ export default function ShiftForm() {
       listenerPromise?.then?.(h => h.remove()) 
       ussdListenerPromise?.then?.(h => h.remove())
     }
-  }, [handleSmsReceived, updateWallet])
+  }, [handleSmsReceived, updateWallet, pushNotification])
 
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform() || !shift?.id) return
@@ -257,120 +340,22 @@ export default function ShiftForm() {
 
   useEffect(() => {
     if (!shift?.id || shift?.status !== 'open') return
-    const interval = setInterval(() => { saveNow() }, 30000)
+    const interval = setInterval(() => { saveNow({ onlyIfDirty: true }) }, 30000)
     return () => clearInterval(interval)
-  }, [shift?.id, fawry, drawerOpening, drawerClosing, wallets, instagram, sims])
+  }, [shift?.id, shift?.status, saveNow])
 
-  useEffect(() => {
-    openOrGetShift()
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-
-useEffect(() => {
-  if (!shift?.id || shift?.status !== 'open' || !shift?.start_time) return
-
-  const checkShiftExpiry = setInterval(async () => {
-    const start = new Date(shift.start_time)
-    const now = new Date()
-    const diffMinutes = (now - start) / 1000 / 60
-
-    // بعد ٨ ساعات (٤٨٠ دقيقة) يبدأ يحذر
-    if (diffMinutes >= 480 && diffMinutes < 490) {
-      // تحذير كل دقيقة
-      const remaining = Math.floor(490 - diffMinutes)
-      alert(`⚠️ الوردية هتقفل تلقائي خلال ${remaining} دقيقة — راجع حساباتك وافضل جاهز`)
+  const loadShiftData = useCallback(async (shiftId) => {
+    const { data, error } = await supabase.rpc('get_shift_workspace', { p_shift_id: shiftId })
+    if (error || !data) {
+      console.error('[loadShiftData]', error)
+      if (error) pushNotification('⚠️ تعذر تحميل بيانات الوردية: ' + error.message, 'warning', 'load_error')
+      return
     }
 
-    // بعد ٨ ساعات و١٠ دقائق (٤٩٠ دقيقة) تقفل تلقائي
-    if (diffMinutes >= 490) {
-      const saved = await saveNow()
-      if (!saved) {
-        pushNotification('⚠️ تعذر حفظ بيانات الوردية قبل الإغلاق التلقائي', 'warning', 'save_error')
-        return
-      }
-      const { error } = await supabase.from('shifts')
-        .update({ status: 'closed', end_time: new Date().toISOString() })
-        .eq('id', shift.id)
-      if (error) {
-        pushNotification('⚠️ تعذر إغلاق الوردية تلقائياً: ' + error.message, 'warning', 'close_error')
-        return
-      }
-      clearInterval(checkShiftExpiry)
-      setShift(null)
-      setFawry([
-        { machine_name: 'فوري رئيسي', opening: '', additions: '', collections: '', closing: '' },
-        { machine_name: 'فوري هواء', opening: '', additions: '', collections: '', closing: '' },
-        { machine_name: 'كاش اوت', opening: '', additions: '', collections: '', closing: '' },
-        { machine_name: 'ممكن 1', opening: '', additions: '', collections: '', closing: '' },
-        { machine_name: 'ممكن 2', opening: '', additions: '', collections: '', closing: '' },
-      ])
-      setDrawerOpening(''); setDrawerClosing('')
-      setMovements([])
-      setWallets([
-        { wallet_name: 'محفظة 1', opening: '', closing: '' },
-        { wallet_name: 'محفظة 2', opening: '', closing: '' },
-        { wallet_name: 'محفظة 3', opening: '', closing: '' },
-        { wallet_name: 'محفظة 4', opening: '', closing: '' },
-        { wallet_name: 'محفظة 5', opening: '', closing: '' },
-      ])
-      setInstagram({ opening: '', closing: '' })
-      setInstapayTransactions([])
-      setSims(['', '', '', '', ''])
-      alert('⏰ تم إغلاق الوردية تلقائياً بعد ٨ ساعات و١٠ دقائق')
-    }
-  }, 60000) // بيشوف كل دقيقة
-
-  return () => clearInterval(checkShiftExpiry)
-}, [shift?.id, shift?.status, shift?.start_time])
-
-async function openOrGetShift() {
-  setLoading(true)
-  const today = getCairoToday()
-
-  // جيب كل ورديات الموظف النهارده
-  const { data: todayShifts } = await supabase
-    .from('shifts')
-    .select('*')
-    .eq('employee_id', profile.id)
-    .eq('date', today)
-    .order('shift_number', { ascending: false })
-
-  if (todayShifts?.length > 0) {
-    const lastShift = todayShifts[0]
-    setShift(lastShift)
-    if (lastShift.status === 'open') {
-      await loadShiftData(lastShift.id)
-    }
-  }
-  setLoading(false)
-}
-
-async function startShift() {
-  const { data: newShift, error } = await supabase.rpc('start_shift')
-  if (error) {
-    alert(error.message || 'تعذر بدء الوردية')
-    return
-  }
-  if (newShift) {
-    setShift(newShift)
-    await loadShiftData(newShift.id)
-  }
-}
-
-  async function loadShiftData(shiftId) {
-    const [fawryData, drawerData, movementsData, walletsData, instaData, simsData, instapayData] = await Promise.all([
-      supabase.from('fawry').select('*').eq('shift_id', shiftId),
-      supabase.from('drawer').select('*').eq('shift_id', shiftId).maybeSingle(),
-      supabase.from('drawer_movements').select('*').eq('shift_id', shiftId),
-      supabase.from('wallets').select('*').eq('shift_id', shiftId),
-      supabase.from('instagram').select('*').eq('shift_id', shiftId).maybeSingle(),
-      supabase.from('sim_numbers').select('*').eq('shift_id', shiftId).order('slot_number'),
-      supabase.from('instapay_transactions').select('*').eq('shift_id', shiftId).order('created_at', { ascending: false }),
-    ])
-    if (fawryData.data?.length) {
-      const defaultOrder = ['فوري رئيسي', 'فوري هواء', 'كاش اوت', 'ممكن 1', 'ممكن 2']
-      const sanitized = fawryData.data.map(item => ({
+    const defaultOrder = ['فوري رئيسي', 'فوري هواء', 'كاش اوت', 'ممكن 1', 'ممكن 2']
+    let nextFawry = DEFAULT_FAWRY.map(m => ({ ...m }))
+    if (data.fawry?.length) {
+      const sanitized = data.fawry.map(item => ({
         ...item,
         opening: item.opening === 0 ? '' : (item.opening ?? ''),
         additions: item.additions === 0 ? '' : (item.additions ?? ''),
@@ -378,23 +363,16 @@ async function startShift() {
         closing: item.closing === 0 ? '' : (item.closing ?? ''),
       }))
       sanitized.sort((a, b) => defaultOrder.indexOf(a.machine_name) - defaultOrder.indexOf(b.machine_name))
-      setFawry(sanitized)
+      nextFawry = sanitized
     }
-    if (drawerData.data) {
-      setDrawerOpening(drawerData.data.opening === 0 ? '' : (drawerData.data.opening ?? ''))
-      setDrawerClosing(drawerData.data.closing === 0 ? '' : (drawerData.data.closing ?? ''))
-    }
-    if (movementsData.data?.length) setMovements(movementsData.data)
-    if (walletsData.data?.length) {
-      const defaultWallets = [
-        { wallet_name: 'محفظة 1', opening: '', closing: '' },
-        { wallet_name: 'محفظة 2', opening: '', closing: '' },
-        { wallet_name: 'محفظة 3', opening: '', closing: '' },
-        { wallet_name: 'محفظة 4', opening: '', closing: '' },
-        { wallet_name: 'محفظة 5', opening: '', closing: '' },
-      ]
-      const merged = defaultWallets.map(def => {
-        const found = walletsData.data.find(w => w.wallet_name === def.wallet_name)
+    const nextDrawerOpening = data.drawer ? (data.drawer.opening === 0 ? '' : (data.drawer.opening ?? '')) : ''
+    const nextDrawerClosing = data.drawer ? (data.drawer.closing === 0 ? '' : (data.drawer.closing ?? '')) : ''
+    const nextMovements = data.movements || []
+
+    let nextWallets = DEFAULT_WALLETS.map(w => ({ ...w }))
+    if (data.wallets?.length) {
+      nextWallets = DEFAULT_WALLETS.map(def => {
+        const found = data.wallets.find(w => w.wallet_name === def.wallet_name)
         if (found) {
           return {
             ...found,
@@ -402,22 +380,130 @@ async function startShift() {
             closing: found.closing === 0 ? '' : (found.closing ?? ''),
           }
         }
-        return def
-      })
-      setWallets(merged)
-    }
-    if (instaData.data) {
-      setInstagram({
-        ...instaData.data,
-        opening: instaData.data.opening === 0 ? '' : (instaData.data.opening ?? ''),
-        closing: instaData.data.closing === 0 ? '' : (instaData.data.closing ?? ''),
+        return { ...def }
       })
     }
-    const arr = ['', '', '', '', '']
-    const simsToLoad = simsData.data?.length ? simsData.data : []
-    simsToLoad.forEach(s => { arr[s.slot_number - 1] = s.sim_number || '' })
-    setSims(arr)
-    if (instapayData.data?.length) setInstapayTransactions(instapayData.data)
+
+    const nextInstagram = data.instagram
+      ? {
+          ...data.instagram,
+          opening: data.instagram.opening === 0 ? '' : (data.instagram.opening ?? ''),
+          closing: data.instagram.closing === 0 ? '' : (data.instagram.closing ?? ''),
+        }
+      : { opening: '', closing: '' }
+
+    const nextSims = ['', '', '', '', '']
+    ;(data.sims || []).forEach(s => { nextSims[s.slot_number - 1] = s.sim_number || '' })
+    const nextInstapay = data.instapay || []
+
+    setFawry(nextFawry)
+    setDrawerOpening(nextDrawerOpening)
+    setDrawerClosing(nextDrawerClosing)
+    setMovements(nextMovements)
+    setWallets(nextWallets)
+    setInstagram(nextInstagram)
+    setSims(nextSims)
+    setInstapayTransactions(nextInstapay)
+
+    lastSavedSigRef.current = JSON.stringify(buildSnapshotPayload({
+      shift: { id: shiftId },
+      fawry: nextFawry,
+      drawerOpening: nextDrawerOpening,
+      drawerClosing: nextDrawerClosing,
+      wallets: nextWallets,
+      instagram: nextInstagram,
+      instapayTransactions: nextInstapay,
+      sims: nextSims,
+    }))
+  }, [pushNotification])
+
+  const openOrGetShift = useCallback(async () => {
+    setLoading(true)
+    const today = getCairoToday()
+
+    // جيب كل ورديات الموظف النهارده
+    const { data: todayShifts } = await supabase
+      .from('shifts')
+      .select('*')
+      .eq('employee_id', profile.id)
+      .eq('date', today)
+      .order('shift_number', { ascending: false })
+
+    setTodayShiftCount(todayShifts?.length || 0)
+    const openShift = todayShifts?.find(s => s.status === 'open')
+    if (openShift) {
+      setShift(openShift)
+      await loadShiftData(openShift.id)
+    } else {
+      setShift(null)
+    }
+    setLoading(false)
+  }, [profile.id, loadShiftData])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    openOrGetShift()
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000)
+    return () => clearInterval(timer)
+  }, [openOrGetShift])
+
+  useEffect(() => {
+    if (!shift?.id || shift?.status !== 'open' || !shift?.start_time) return
+
+    const checkShiftExpiry = setInterval(async () => {
+      const start = new Date(shift.start_time)
+      const now = new Date()
+      const diffMinutes = (now - start) / 1000 / 60
+
+      // بعد ٨ ساعات (٤٨٠ دقيقة) يبدأ يحذر
+      if (diffMinutes >= 480 && diffMinutes < 490) {
+        const remaining = Math.floor(490 - diffMinutes)
+        alert(`⚠️ الوردية هتقفل تلقائي خلال ${remaining} دقيقة — راجع حساباتك وافضل جاهز`)
+      }
+
+      // بعد ٨ ساعات و١٠ دقائق (٤٩٠ دقيقة) تقفل تلقائي
+      if (diffMinutes >= 490) {
+        const saved = await saveNow()
+        if (!saved) {
+          pushNotification('⚠️ تعذر حفظ بيانات الوردية قبل الإغلاق التلقائي', 'warning', 'save_error')
+          return
+        }
+        const { error } = await supabase.from('shifts')
+          .update({ status: 'closed', end_time: new Date().toISOString() })
+          .eq('id', shift.id)
+        if (error) {
+          pushNotification('⚠️ تعذر إغلاق الوردية تلقائياً: ' + error.message, 'warning', 'close_error')
+          return
+        }
+        clearInterval(checkShiftExpiry)
+        setShift(null)
+        setTodayShiftCount(c => c + 1)
+        setFawry(DEFAULT_FAWRY.map(m => ({ ...m })))
+        setDrawerOpening(''); setDrawerClosing('')
+        setMovements([])
+        setWallets(DEFAULT_WALLETS.map(w => ({ ...w })))
+        setInstagram({ opening: '', closing: '' })
+        setInstapayTransactions([])
+        setSims(['', '', '', '', ''])
+        lastSavedSigRef.current = ''
+        alert('⏰ تم إغلاق الوردية تلقائياً بعد ٨ ساعات و١٠ دقائق')
+      }
+    }, 60000) // بيشوف كل دقيقة
+
+    return () => clearInterval(checkShiftExpiry)
+  }, [shift?.id, shift?.status, shift?.start_time, saveNow, pushNotification])
+
+  async function startShift() {
+    const { data: newShift, error } = await supabase.rpc('start_shift')
+    if (error) {
+      alert(error.message || 'تعذر بدء الوردية')
+      return
+    }
+    if (newShift) {
+      setShift(newShift)
+      setTodayShiftCount(c => Math.max(c, newShift.shift_number || 1))
+      await loadShiftData(newShift.id)
+    }
   }
 
   function updateFawry(i, field, value) { const u = [...fawry]; u[i][field] = value; setFawry(u) }
@@ -580,50 +666,6 @@ async function startShift() {
     await signOut()
   }
 
-  async function saveNow() {
-    if (!shift?.id || shift?.status !== 'open') return true
-    const results = await Promise.all([
-      ...fawry.map(machine =>
-        supabase.from('fawry').upsert(
-          {
-            machine_name: machine.machine_name,
-            opening: Number(machine.opening) || 0,
-            additions: Number(machine.additions) || 0,
-            collections: Number(machine.collections) || 0,
-            closing: Number(machine.closing) || 0,
-            shift_id: shift.id
-          },
-          { onConflict: 'shift_id,machine_name' }
-        )
-      ),
-      supabase.from('drawer').upsert({
-        shift_id: shift.id,
-        opening: Number(drawerOpening) || 0,
-        closing: Number(drawerClosing) || 0
-      }, { onConflict: 'shift_id' }),
-      ...wallets.map(wallet =>
-        supabase.from('wallets').upsert({ wallet_name: wallet.wallet_name, opening: Number(wallet.opening) || 0, closing: Number(wallet.closing) || 0, shift_id: shift.id }, { onConflict: 'shift_id,wallet_name' })
-      ),
-      supabase.from('instagram').upsert({
-        opening: Number(instagram.opening) || 0,
-        closing: (Number(instagram.opening) || 0) + instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0),
-        shift_id: shift.id
-      }, { onConflict: 'shift_id' }),
-      ...sims.map((sim, i) =>
-        supabase.from('sim_numbers').upsert({ shift_id: shift.id, slot_number: i + 1, sim_number: sim }, { onConflict: 'shift_id,slot_number' })
-      ),
-    ])
-    const firstErr = results.find(r => r?.error)?.error
-    if (firstErr) {
-      console.error('[saveNow]', firstErr)
-      pushNotification('⚠️ تعذر حفظ البيانات: ' + firstErr.message, 'warning', 'save_error')
-      return false
-    }
-    setLastSaved(new Date())
-    setTimeout(() => setLastSaved(null), 2000)
-    return true
-  }
-
   async function closeShift() {
     if (!window.confirm('هل أنت متأكد من إغلاق الوردية؟')) return
     const saved = await saveNow()
@@ -657,13 +699,6 @@ async function startShift() {
     if (prefix === '012') return { name: 'Orange Cash', color: '#e65100', code: '*9*7*', logo: orangeLogo }
     if (prefix === '015') return { name: 'WE Cash', color: '#6a1b9a', code: '*9*7*', logo: weLogo }
     return null
-  }
-
-  async function loadTransfers(walletIndex) {
-    const { data } = await supabase.from('transfers').select('*, sms_transactions(body)')
-      .eq('shift_id', shift.id).eq('wallet_index', walletIndex)
-      .order('created_at', { ascending: false })
-    setTransfers(data || [])
   }
 
   function generateUssdCode(networkName, phone, amount, secretPin = 'الرقم_السري') {
@@ -748,7 +783,6 @@ async function startShift() {
     if (window.Capacitor?.isNativePlatform()) {
       try {
         const status = await Phone.getDialerStatus?.() || await Phone.isDefaultDialer()
-        setIsDefaultDialer(status.isDefault)
         if (!status.isDefault) {
           const proceed = window.confirm(
             'التطبيق مش مفعّل كتطبيق اتصال افتراضي.\n' +
@@ -896,7 +930,20 @@ async function startShift() {
       <div style={styles.startContainer}>
         <p style={styles.startDate}>{currentTime.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
         <p style={styles.startTime}>{currentTime.toLocaleTimeString('ar-EG-u-nu-latn')}</p>
-        <button style={styles.startBtn} onClick={startShift}> بدء الوردية </button>
+        {todayShiftCount > 0 && (
+          <p style={{ fontSize: '15px', fontWeight: '700', color: todayShiftCount >= 3 ? C.red : 'var(--slate-600)', margin: 0 }}>
+            {todayShiftCount >= 3
+              ? 'وصلت للحد الأقصى — ٣ ورديات في اليوم'
+              : `ورديات اليوم المكتملة: ${todayShiftCount} / 3`}
+          </p>
+        )}
+        <button
+          style={{ ...styles.startBtn, opacity: todayShiftCount >= 3 ? 0.5 : 1, cursor: todayShiftCount >= 3 ? 'not-allowed' : 'pointer' }}
+          onClick={startShift}
+          disabled={todayShiftCount >= 3}
+        >
+          بدء الوردية
+        </button>
       </div>
     </div>
   )

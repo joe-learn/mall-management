@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBackHandler } from '../navigation/backStack'
@@ -25,68 +25,47 @@ export default function BranchManagerDashboard() {
   // Phone Back / the floating back button closes the shift-details screen.
   useBackHandler(!!shiftDetails, () => { setShiftDetails(null); setProfit(null) })
 
-  useEffect(() => {
-    fetchBranchShifts()
-  }, [])
-
-  async function fetchBranchShifts() {
+  const fetchBranchShifts = useCallback(async () => {
     setLoading(true)
-    const { data } = await supabase
-      .from('shifts')
-      .select('*, users(name)')
-      .eq('branch_id', profile.branch_id)
-      .order('date', { ascending: false })
-      .limit(30)
-    setShifts(data || [])
+    const { data, error } = await supabase.rpc('list_branch_shifts', {
+      p_branch_id: profile.branch_id,
+      p_limit: 30,
+      p_offset: 0,
+    })
+    if (error) {
+      alert('تعذر تحميل الورديات: ' + error.message)
+      setShifts([])
+    } else {
+      setShifts(data || [])
+    }
     setLoading(false)
-  }
+  }, [profile.branch_id])
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchBranchShifts()
+  }, [fetchBranchShifts])
 
   async function loadShiftDetails(shift) {
     setSelectedShift(shift.id)
     setDetailsTab('fawry')
 
-    const [fawryData, drawerData, walletsData, movementsData, instaData, transfersData, instapayData, summaryData] = await Promise.all([
-      supabase.from('fawry').select('*').eq('shift_id', shift.id),
-      supabase.from('drawer').select('*').eq('shift_id', shift.id).maybeSingle(),
-      supabase.from('wallets').select('*').eq('shift_id', shift.id),
-      supabase.from('drawer_movements').select('*').eq('shift_id', shift.id),
-      supabase.from('instagram').select('*').eq('shift_id', shift.id).maybeSingle(),
-      supabase.from('transfers').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
-      supabase.from('instapay_transactions').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
-      supabase.from('shift_profit_summary').select('net_profit').eq('shift_id', shift.id).maybeSingle(),
-    ])
+    const { data, error } = await supabase.rpc('get_shift_details', { p_shift_id: shift.id })
+    if (error || !data) {
+      alert('تعذر تحميل تفاصيل الوردية: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
 
-    let totalIn = 0, totalOut = 0
-    fawryData.data?.forEach(m => {
-      totalIn += Number(m.opening || 0) + Number(m.additions || 0)
-      totalOut += Number(m.closing || 0) + Number(m.collections || 0)
-    })
-    totalIn += Number(drawerData.data?.opening || 0)
-    totalOut += Number(drawerData.data?.closing || 0)
-    walletsData.data?.forEach(w => {
-      totalIn += Number(w.opening || 0)
-      totalOut += Number(w.closing || 0)
-    })
-    totalIn += Number(instaData.data?.opening || 0)
-    totalOut += Number(instaData.data?.closing || 0)
-    movementsData.data?.forEach(m => {
-      if (m.type === 'in') totalIn += Number(m.amount || 0)
-      if (m.type === 'out') totalOut += Number(m.amount || 0)
-    })
-
-    setProfit(summaryData.data?.net_profit != null ? Number(summaryData.data.net_profit) : (totalOut - totalIn))
+    setProfit(Number(data.summary?.net_profit ?? 0))
     setShiftDetails({
-      shift,
-      fawry: (fawryData.data || []).sort((a, b) => {
-        const order = ['فوري رئيسي', 'فوري هواء', 'كاش اوت', 'ممكن 1', 'ممكن 2']
-        return order.indexOf(a.machine_name) - order.indexOf(b.machine_name)
-      }),
-      drawer: drawerData.data,
-      wallets: walletsData.data || [],
-      movements: movementsData.data || [],
-      instagram: instaData.data,
-      transfers: transfersData.data || [],
-      instapay: instapayData.data || [],
+      shift: data.shift || shift,
+      fawry: data.fawry || [],
+      drawer: data.drawer || null,
+      wallets: data.wallets || [],
+      movements: data.movements || [],
+      instagram: data.instagram || null,
+      transfers: data.transfers || [],
+      instapay: data.instapay || [],
     })
   }
 
@@ -108,11 +87,14 @@ export default function BranchManagerDashboard() {
         <div style={styles.header}>
           <button onClick={() => { setShiftDetails(null); setProfit(null) }} style={styles.logoutBtn}>رجوع</button>
           <div style={{ textAlign: 'right' }}>
-            <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '16px', margin: 0 }}>{shift.users?.name}</p>
+            <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '16px', margin: 0 }}>{shift.employee_name || shift.users?.name}</p>
             <p style={{ color: '#fff', fontSize: '12px', opacity: 0.8, margin: 0 }}>
               {shift.date} | {shift.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
               {shift.end_time ? ' ← ' + new Date(shift.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
             </p>
+            {shift.closed_by_name && (
+              <p style={{ color: '#fff', fontSize: '11px', opacity: 0.75, margin: '2px 0 0' }}>أغلقها: {shift.closed_by_name}</p>
+            )}
           </div>
         </div>
 
@@ -192,6 +174,19 @@ export default function BranchManagerDashboard() {
                   </div>
                 </div>
               ))}
+              <h3 style={{ ...styles.sectionTitle, marginTop: '16px' }}>Instapay</h3>
+              <div style={styles.detailCard}>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <div style={styles.detailItem}><p style={styles.detailLabel}>البداية</p><p style={styles.detailValue}>{instagram?.opening || 0}</p></div>
+                  <div style={styles.detailItem}><p style={styles.detailLabel}>النهاية</p><p style={styles.detailValue}>{instagram?.closing || 0}</p></div>
+                  <div style={styles.detailItem}>
+                    <p style={styles.detailLabel}>الفرق</p>
+                    <p style={{ ...styles.detailValue, color: ((Number(instagram?.closing) || 0) - (Number(instagram?.opening) || 0)) >= 0 ? C.green : C.red }}>
+                      {(Number(instagram?.closing) || 0) - (Number(instagram?.opening) || 0)}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
@@ -202,20 +197,35 @@ export default function BranchManagerDashboard() {
               {transfers.length > 0 && (
                 <div style={{ ...styles.detailCard, backgroundColor: '#e8eaf6', border: `2px solid ${C.blue}`, marginBottom: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <p style={{ color: '#666' }}>إجمالي التحويلات</p>
+                    <p style={{ color: '#666' }}>إجمالي التحويلات المكتملة</p>
                     <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '20px' }}>
-                      {transfers.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
+                      {transfers.filter(t => t.status === 'completed').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                 </div>
               )}
-              {transfers.map((t, i) => (
-                <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${C.blue}` }}>
-                  <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '16px' }}>{Number(t.amount).toLocaleString('en-US')} جنيه</p>
-                  <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
-                  <p style={{ color: '#aaa', fontSize: '12px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}</p>
-                </div>
-              ))}
+              {transfers.map((t, i) => {
+                const statusMap = {
+                  completed: { label: 'مكتمل', bg: '#e8f5e9', color: '#2e7d32' },
+                  pending: { label: 'معلق', bg: '#fff8e1', color: '#f57f17' },
+                  ambiguous: { label: 'يحتاج مراجعة', bg: '#ffebee', color: '#c62828' },
+                  failed: { label: 'فشل', bg: '#f1f5f9', color: '#64748b' },
+                }
+                const st = statusMap[t.status] || { label: t.status || 'غير معروف', bg: '#f1f5f9', color: '#475569' }
+                const isReceive = t.is_receive === true
+                return (
+                  <div key={t.id || i} style={{ ...styles.detailCard, borderRight: `4px solid ${isReceive ? C.green : C.blue}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <p style={{ fontWeight: 'bold', color: isReceive ? C.green : C.blue, fontSize: '16px' }}>
+                        {isReceive ? <><ArrowDownIcon /> وارد</> : <><ArrowUpIcon /> صادر</>} — {Number(t.amount).toLocaleString('en-US')} جنيه
+                      </p>
+                      <span style={{ backgroundColor: st.bg, color: st.color, padding: '2px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: '700' }}>{st.label}</span>
+                    </div>
+                    <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
+                    <p style={{ color: '#aaa', fontSize: '12px' }}>{new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}</p>
+                  </div>
+                )
+              })}
             </div>
           )}
 
@@ -299,7 +309,7 @@ export default function BranchManagerDashboard() {
           <div key={s.id} style={{ ...styles.shiftCard, ...(selectedShift === s.id ? { borderRight: `4px solid ${C.blue}` } : {}) }}>
             <div onClick={() => loadShiftDetails(s)}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 'bold', fontSize: '16px' }}>{s.users?.name}</span>
+                <span style={{ fontWeight: 'bold', fontSize: '16px' }}>{s.employee_name || s.users?.name}</span>
                 <span style={{ fontSize: '13px', fontWeight: 'bold', color: s.status === 'open' ? C.green : C.red }}>
                   <StatusLabel open={s.status === 'open'} />
                 </span>
@@ -311,7 +321,20 @@ export default function BranchManagerDashboard() {
                   {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
                 </p>
               </div>
-              <p style={{ fontSize: '12px', color: '#aaa', marginTop: '2px' }}>وردية رقم {s.shift_number || 1}</p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <p style={{ fontSize: '12px', color: '#94a3b8', margin: 0 }}>
+                  وردية رقم {s.shift_number || 1}{s.closed_by_name ? ` — أغلقها: ${s.closed_by_name}` : ''}
+                </p>
+                {s.net_profit != null && (
+                  <span style={{
+                    fontSize: '12px', fontWeight: '700', padding: '2px 8px', borderRadius: '12px',
+                    backgroundColor: Number(s.net_profit) >= 0 ? '#e8f5e9' : '#ffebee',
+                    color: Number(s.net_profit) >= 0 ? C.green : C.red,
+                  }}>
+                    صافي الربح: <span dir="ltr">{Number(s.net_profit).toLocaleString('en-US')}</span> جنيه
+                  </span>
+                )}
+              </div>
             </div>
 
             {s.status === 'open' && (
@@ -319,7 +342,7 @@ export default function BranchManagerDashboard() {
                 style={{ marginTop: '10px', width: '100%', padding: '8px', backgroundColor: C.red, color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
                 onClick={async (e) => {
                   e.stopPropagation()
-                  if (!window.confirm(`إغلاق وردية ${s.users?.name}؟`)) return
+                  if (!window.confirm(`إغلاق وردية ${s.employee_name || s.users?.name}؟`)) return
                   const { error } = await supabase.from('shifts').update({ status: 'closed', end_time: new Date().toISOString() }).eq('id', s.id)
                   if (error) {
                     alert('تعذر إغلاق الوردية: ' + error.message)

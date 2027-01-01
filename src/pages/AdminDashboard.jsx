@@ -31,6 +31,9 @@ export default function AdminDashboard() {
   const [addingEmployee, setAddingEmployee] = useState(false)
   const [editingEmployee, setEditingEmployee] = useState(null)
 
+  const [auditLogs, setAuditLogs] = useState([])
+  const [auditLoading, setAuditLoading] = useState(false)
+
   // Phone Back / the floating back button closes the shift-details screen.
   useBackHandler(!!shiftDetails, () => { setShiftDetails(null); setProfit(null) })
 
@@ -50,17 +53,32 @@ export default function AdminDashboard() {
     setEmployees(data || [])
   }
 
+  async function fetchAuditLogs() {
+    setAuditLoading(true)
+    const { data, error } = await supabase.rpc('list_audit_logs', { p_limit: 50 })
+    if (error) {
+      alert('تعذر تحميل سجل التدقيق: ' + error.message)
+    } else {
+      setAuditLogs(data || [])
+    }
+    setAuditLoading(false)
+  }
+
   async function fetchShifts(branchId) {
     setSelectedBranch(branchId)
     setSelectedShift(null)
     setShiftDetails(null)
     setProfit(null)
-    const { data } = await supabase
-      .from('shifts')
-      .select('*, users(name)')
-      .eq('branch_id', branchId)
-      .order('date', { ascending: false })
-      .limit(30)
+    const { data, error } = await supabase.rpc('list_branch_shifts', {
+      p_branch_id: branchId,
+      p_limit: 30,
+      p_offset: 0,
+    })
+    if (error) {
+      alert('تعذر تحميل الورديات: ' + error.message)
+      setShifts([])
+      return
+    }
     setShifts(data || [])
   }
 
@@ -68,51 +86,22 @@ export default function AdminDashboard() {
     setSelectedShift(shift.id)
     setDetailsTab('fawry')
 
-    const [fawryData, drawerData, walletsData, movementsData, instaData, transfersData, instapayData, summaryData] = await Promise.all([
-      supabase.from('fawry').select('*').eq('shift_id', shift.id),
-      supabase.from('drawer').select('*').eq('shift_id', shift.id).maybeSingle(),
-      supabase.from('wallets').select('*').eq('shift_id', shift.id),
-      supabase.from('drawer_movements').select('*').eq('shift_id', shift.id),
-      supabase.from('instagram').select('*').eq('shift_id', shift.id).maybeSingle(),
-      supabase.from('transfers').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
-      supabase.from('instapay_transactions').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
-      supabase.from('shift_profit_summary').select('net_profit').eq('shift_id', shift.id).maybeSingle(),
-    ])
+    const { data, error } = await supabase.rpc('get_shift_details', { p_shift_id: shift.id })
+    if (error || !data) {
+      alert('تعذر تحميل تفاصيل الوردية: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
 
-    // حساب الربح
-    let totalIn = 0
-    let totalOut = 0
-
-    fawryData.data?.forEach(m => {
-      totalIn += Number(m.opening || 0) + Number(m.additions || 0)
-      totalOut += Number(m.closing || 0) + Number(m.collections || 0)
-    })
-    totalIn += Number(drawerData.data?.opening || 0)
-    totalOut += Number(drawerData.data?.closing || 0)
-    walletsData.data?.forEach(w => {
-      totalIn += Number(w.opening || 0)
-      totalOut += Number(w.closing || 0)
-    })
-    totalIn += Number(instaData.data?.opening || 0)
-    totalOut += Number(instaData.data?.closing || 0)
-    movementsData.data?.forEach(m => {
-      if (m.type === 'in') totalIn += Number(m.amount || 0)
-      if (m.type === 'out') totalOut += Number(m.amount || 0)
-    })
-
-    setProfit(summaryData.data?.net_profit != null ? Number(summaryData.data.net_profit) : (totalOut - totalIn))
+    setProfit(Number(data.summary?.net_profit ?? 0))
     setShiftDetails({
-      shift,
-      fawry: (fawryData.data || []).sort((a, b) => {
-        const order = ['فوري رئيسي', 'فوري هواء', 'كاش اوت', 'ممكن 1', 'ممكن 2']
-        return order.indexOf(a.machine_name) - order.indexOf(b.machine_name)
-      }),
-      drawer: drawerData.data,
-      wallets: walletsData.data || [],
-      movements: movementsData.data || [],
-      instagram: instaData.data,
-      transfers: transfersData.data || [],
-      instapay: instapayData.data || [],
+      shift: data.shift || shift,
+      fawry: data.fawry || [],
+      drawer: data.drawer || null,
+      wallets: data.wallets || [],
+      movements: data.movements || [],
+      instagram: data.instagram || null,
+      transfers: data.transfers || [],
+      instapay: data.instapay || [],
     })
   }
 
@@ -185,11 +174,14 @@ export default function AdminDashboard() {
         <div style={styles.header}>
           <button onClick={() => { setShiftDetails(null); setProfit(null) }} style={styles.logoutBtn}>رجوع</button>
           <div style={{ textAlign: 'right' }}>
-            <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '16px', margin: 0 }}>{shift.users?.name}</p>
+            <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '16px', margin: 0 }}>{shift.employee_name || shift.users?.name}</p>
             <p style={{ color: '#fff', fontSize: '12px', opacity: 0.8, margin: 0 }}>
               {shift.date} | {shift.start_time ? new Date(shift.start_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ''}
               {shift.end_time ? ' ← ' + new Date(shift.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
             </p>
+            {shift.closed_by_name && (
+              <p style={{ color: '#fff', fontSize: '11px', opacity: 0.75, margin: '2px 0 0' }}>أغلقها: {shift.closed_by_name}</p>
+            )}
           </div>
         </div>
 
@@ -299,31 +291,47 @@ export default function AdminDashboard() {
               <h3 style={styles.sectionTitle}>تحويلات المحافظ</h3>
               {transfers.length === 0 && <p style={styles.emptyText}>مفيش تحويلات</p>}
 
-              {/* إجمالي التحويلات */}
+              {/* إجمالي التحويلات المكتملة */}
               {transfers.length > 0 && (
                 <div style={{ ...styles.detailCard, backgroundColor: '#e8eaf6', border: `2px solid ${C.blue}`, marginBottom: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <p style={{ color: '#666', fontSize: '14px' }}>إجمالي التحويلات</p>
+                    <p style={{ color: '#666', fontSize: '14px' }}>إجمالي التحويلات المكتملة</p>
                     <p style={{ fontSize: '22px', fontWeight: 'bold', color: C.blue }}>
-                      {transfers.reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
+                      {transfers.filter(t => t.status === 'completed').reduce((s, t) => s + Number(t.amount), 0).toLocaleString('en-US')} جنيه
                     </p>
                   </div>
                 </div>
               )}
 
-              {transfers.map((t, i) => (
-                <div key={i} style={{ ...styles.detailCard, borderRight: `4px solid ${C.blue}` }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <p style={{ fontWeight: 'bold', color: C.blue, fontSize: '16px' }}>{Number(t.amount).toLocaleString('en-US')} جنيه</p>
-                    <span style={{ backgroundColor: C.blue, color: '#fff', padding: '2px 8px', borderRadius: '12px', fontSize: '12px' }}>{t.network}</span>
+              {transfers.map((t, i) => {
+                const statusMap = {
+                  completed: { label: 'مكتمل', bg: '#e8f5e9', color: '#2e7d32' },
+                  pending: { label: 'معلق', bg: '#fff8e1', color: '#f57f17' },
+                  ambiguous: { label: 'يحتاج مراجعة', bg: '#ffebee', color: '#c62828' },
+                  failed: { label: 'فشل', bg: '#f1f5f9', color: '#64748b' },
+                }
+                const st = statusMap[t.status] || { label: t.status || 'غير معروف', bg: '#f1f5f9', color: '#475569' }
+                const isReceive = t.is_receive === true
+                return (
+                  <div key={t.id || i} style={{ ...styles.detailCard, borderRight: `4px solid ${isReceive ? C.green : C.blue}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <p style={{ fontWeight: 'bold', color: isReceive ? C.green : C.blue, fontSize: '16px' }}>
+                        {isReceive ? <><ArrowDownIcon /> وارد</> : <><ArrowUpIcon /> صادر</>} — {Number(t.amount).toLocaleString('en-US')} جنيه
+                      </p>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <span style={{ backgroundColor: st.bg, color: st.color, padding: '2px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: '700' }}>{st.label}</span>
+                        {t.network && <span style={{ backgroundColor: C.blue, color: '#fff', padding: '2px 8px', borderRadius: '12px', fontSize: '12px' }}>{t.network}</span>}
+                      </div>
+                    </div>
+                    <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
+                    <p style={{ color: '#888', fontSize: '12px' }}>من: {t.from_number}</p>
+                    {t.sms_body && <p style={{ color: '#64748b', fontSize: '12px', marginTop: '4px', backgroundColor: '#f8fafc', padding: '6px 8px', borderRadius: '6px' }}>{t.sms_body}</p>}
+                    <p style={{ color: '#aaa', fontSize: '12px' }}>
+                      {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
+                    </p>
                   </div>
-                  <p style={{ color: '#555', fontSize: '13px' }}>إلى: {t.to_number}</p>
-                  <p style={{ color: '#888', fontSize: '12px' }}>من: {t.from_number}</p>
-                  <p style={{ color: '#aaa', fontSize: '12px' }}>
-                    {new Date(t.created_at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}
-                  </p>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
 
@@ -533,8 +541,12 @@ export default function AdminDashboard() {
       </div>
 
       <div className="app-tabs" style={styles.tabs}>
-        {[{ key: 'branches', label: 'الفروع' }, { key: 'employees', label: 'الموظفين' }].map(t => (
-          <button key={t.key} onClick={() => setActiveTab(t.key)}
+        {[
+          { key: 'branches', label: 'الفروع' },
+          { key: 'employees', label: 'الموظفين' },
+          { key: 'audit', label: 'سجل التدقيق' },
+        ].map(t => (
+          <button key={t.key} onClick={() => { setActiveTab(t.key); if (t.key === 'audit') fetchAuditLogs() }}
             style={{ ...styles.tab, ...(activeTab === t.key ? styles.activeTab : {}) }}>
             {t.label}
           </button>
@@ -562,7 +574,7 @@ export default function AdminDashboard() {
                   <div key={s.id} style={{ ...styles.shiftCard, ...(selectedShift === s.id ? styles.activeShift : {}) }}>
                     <div onClick={() => loadShiftDetails(s)}>
                       <div style={styles.shiftRow}>
-                        <span style={styles.shiftName}>{s.users?.name}</span>
+                        <span style={styles.shiftName}>{s.employee_name || s.users?.name}</span>
                         <span style={{ ...styles.shiftStatus, color: s.status === 'open' ? C.green : C.red }}>
                           <StatusLabel open={s.status === 'open'} />
                         </span>
@@ -574,9 +586,20 @@ export default function AdminDashboard() {
                           {s.end_time ? ' ← ' + new Date(s.end_time).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' }) : ' ← لسه شغال'}
                         </p>
                       </div>
-                      <p style={{ fontSize: '12px', color: '#aaa', marginTop: '4px' }}>
-                        وردية رقم {s.shift_number || 1}
-                      </p>
+                      <div style={{ ...styles.shiftRow, marginTop: '6px' }}>
+                        <p style={{ fontSize: '12px', color: '#94a3b8', margin: 0 }}>
+                          وردية رقم {s.shift_number || 1}{s.closed_by_name ? ` — أغلقها: ${s.closed_by_name}` : ''}
+                        </p>
+                        {s.net_profit != null && (
+                          <span style={{
+                            fontSize: '12px', fontWeight: '700', padding: '2px 8px', borderRadius: '12px',
+                            backgroundColor: Number(s.net_profit) >= 0 ? '#e8f5e9' : '#ffebee',
+                            color: Number(s.net_profit) >= 0 ? C.green : C.red,
+                          }}>
+                            صافي الربح: <span dir="ltr">{Number(s.net_profit).toLocaleString('en-US')}</span> جنيه
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {s.status === 'open' && (
@@ -584,7 +607,7 @@ export default function AdminDashboard() {
                         style={{ marginTop: '10px', width: '100%', padding: '8px', backgroundColor: C.red, color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '14px', fontWeight: 'bold' }}
                         onClick={async (e) => {
                           e.stopPropagation()
-                          if (!window.confirm(`هل تريد إغلاق وردية ${s.users?.name}؟`)) return
+                          if (!window.confirm(`هل تريد إغلاق وردية ${s.employee_name || s.users?.name}؟`)) return
                           const { error } = await supabase.from('shifts')
                             .update({ status: 'closed', end_time: new Date().toISOString() })
                             .eq('id', s.id)
@@ -671,6 +694,51 @@ export default function AdminDashboard() {
                 )}
               </div>
             ))}
+          </div>
+        )}
+        {activeTab === 'audit' && (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ ...styles.sectionTitle, marginBottom: 0 }}>سجل التدقيق</h3>
+              <button style={{ ...styles.editBtn, minHeight: '38px' }} onClick={fetchAuditLogs} disabled={auditLoading}>
+                {auditLoading ? 'جاري التحديث...' : 'تحديث'}
+              </button>
+            </div>
+            {auditLoading && auditLogs.length === 0 && <p style={styles.emptyText}>جاري التحميل...</p>}
+            {!auditLoading && auditLogs.length === 0 && <p style={styles.emptyText}>مفيش أحداث مسجّلة لسه</p>}
+            {auditLogs.map(log => {
+              const tableLabels = {
+                shifts: 'الورديات',
+                transfers: 'التحويلات',
+                drawer_movements: 'حركات الدرج',
+                instapay_transactions: 'إنستاباي',
+                users: 'المستخدمين',
+              }
+              const actionLabels = {
+                INSERT: { label: 'إضافة', bg: '#e8f5e9', color: '#2e7d32' },
+                UPDATE: { label: 'تعديل', bg: '#e3f2fd', color: '#1565c0' },
+                DELETE: { label: 'حذف', bg: '#ffebee', color: '#c62828' },
+              }
+              const act = actionLabels[log.action] || { label: log.action, bg: '#f1f5f9', color: '#475569' }
+              return (
+                <div key={log.id} style={styles.detailCard}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <p style={{ fontWeight: '800', fontSize: '15px', color: 'var(--slate-900)', margin: 0 }}>
+                      {tableLabels[log.table_name] || log.table_name}
+                    </p>
+                    <span style={{ backgroundColor: act.bg, color: act.color, padding: '2px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: '700' }}>
+                      {act.label}
+                    </span>
+                  </div>
+                  <p style={{ color: 'var(--slate-600)', fontSize: '13px', margin: '6px 0 2px' }}>
+                    بواسطة: {log.actor_name || 'النظام'}{log.actor_role ? ` (${log.actor_role})` : ''}
+                  </p>
+                  <p style={{ color: 'var(--slate-400)', fontSize: '12px', margin: 0 }}>
+                    {new Date(log.created_at).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short' })}
+                  </p>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
