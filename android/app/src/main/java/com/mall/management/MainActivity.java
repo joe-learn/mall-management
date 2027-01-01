@@ -232,7 +232,7 @@ public class MainActivity extends BridgeActivity {
             TelephonyManager telephonyManager = getTelephonyManagerForSlot(simSlot);
             if (telephonyManager != null) {
                 Handler handler = new Handler(Looper.getMainLooper());
-                Log.d("USSD_DIAG", "sendUssdRequest code=\"" + code + "\" silent=" + silent + " len=" + code.length());
+                Log.d("USSD_DIAG", "sendUssdRequest silent=" + silent + " slot=" + simSlot + " len=" + code.length());
                 try {
                     telephonyManager.sendUssdRequest(code, new TelephonyManager.UssdResponseCallback() {
                         @Override
@@ -333,9 +333,7 @@ public class MainActivity extends BridgeActivity {
         Intent intent = new Intent(Intent.ACTION_CALL);
         intent.setData(Uri.parse("tel:" + dialCode));
 
-        Log.d("USSD_DIAG", "fallback originalCode=\"" + code + "\" len=" + code.length());
-        Log.d("USSD_DIAG", "fallback dialCode=\"" + dialCode + "\" len=" + dialCode.length());
-        Log.d("USSD_DIAG", "fallback URI=" + intent.getData().toString());
+        Log.d("USSD_DIAG", "fallback ACTION_CALL slot=" + simSlot + " len=" + code.length());
 
         int subscriptionId = getSubscriptionIdForSlot(simSlot);
         intent.putExtra("com.android.phone.force.slot", true);
