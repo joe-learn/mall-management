@@ -70,7 +70,7 @@ async function logBalanceChange({ shiftId, simNumber, changeType, amount, balanc
 
 // --- Match a transfer SMS to a pending transfer ---
 // Returns: { match: 'single'|'ambiguous'|'none', transfer: object|null, transfers: array }
-async function matchTransfer({ shiftId, amount, phoneHint, transactionRef, walletIndex }) {
+async function matchTransfer({ shiftId, amount, phoneHint, transactionRef, walletIndex, physicalSlots = [] }) {
   // Find all pending transfers for this shift
   let query = supabase
     .from('transfers')
@@ -79,7 +79,8 @@ async function matchTransfer({ shiftId, amount, phoneHint, transactionRef, walle
     .eq('status', 'pending')
 
   // Note: We no longer strictly filter by wallet_index here to avoid bugs where
-  // Android misreports the SIM slot. Instead, we add a bonus to the score below.
+  // Android misreports the SIM slot. Instead, we add a bonus to the score below,
+  // and exclude archived/removed SIM wallets when active physical slots are tracked.
 
   const { data: pending, error } = await query.order('created_at', { ascending: true })
 
@@ -87,12 +88,19 @@ async function matchTransfer({ shiftId, amount, phoneHint, transactionRef, walle
     return { match: 'none', transfer: null, transfers: [] }
   }
 
+  const hasActivePhysical = Array.isArray(physicalSlots) && physicalSlots.some(p => p === 0 || p === 1)
+
   // Score each pending transfer
   const candidates = []
   const now = Date.now()
   const TIME_WINDOW_MS = 15 * 60 * 1000 // 15 minutes
 
   for (const t of pending) {
+    // Never let a stale pending transfer on an archived/removed SIM match or create ambiguity
+    if (hasActivePhysical && physicalSlots[t.wallet_index] !== 0 && physicalSlots[t.wallet_index] !== 1) {
+      continue
+    }
+
     let score = 0
     const createdAt = new Date(t.created_at).getTime()
     const timeDiff = now - createdAt
@@ -311,6 +319,7 @@ export async function processSms(sms, context) {
         phoneHint,
         transactionRef,
         walletIndex: walletSlot,
+        physicalSlots: context.physicalSlots || [],
       })
 
       if (matchResult.match === 'single') {

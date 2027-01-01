@@ -244,6 +244,11 @@ export function resolveTargetWalletIndex({
   }
   const inRange = (idx) => typeof idx === 'number' && idx >= 0 && idx < sims.length
   const isActivePhysical = (idx) => physicalSlots[idx] === 0 || physicalSlots[idx] === 1
+  const activeIndices = []
+  for (let i = 0; i < sims.length; i++) {
+    if (isActivePhysical(i) && cleanSim(sims[i])) activeIndices.push(i)
+  }
+  const hasActivePhysical = activeIndices.length > 0
 
   // Priority 1: Active pending balance inquiry within 120 seconds matching carrier network
   if (
@@ -252,6 +257,7 @@ export function resolveTargetWalletIndex({
     typeof pendingBalanceCheck.walletIndex === 'number' &&
     now - pendingBalanceCheck.at <= 120000 &&
     inRange(pendingBalanceCheck.walletIndex) &&
+    (!hasActivePhysical || isActivePhysical(pendingBalanceCheck.walletIndex)) &&
     isCompatible(sims[pendingBalanceCheck.walletIndex])
   ) {
     return { index: pendingBalanceCheck.walletIndex, mismatch: false }
@@ -266,14 +272,15 @@ export function resolveTargetWalletIndex({
     }
   }
 
-  // Priority 3: Exact SIM number match compatible with sender carrier (prefer active inserted SIM)
+  // Priority 3: Exact SIM number match compatible with sender carrier
+  // When active physical SIMs are configured, never route back to an archived/removed wallet.
   const cleanedIncomingSim = cleanSim(simNumber)
   if (cleanedIncomingSim) {
     let firstMatch = null
     for (let i = 0; i < sims.length; i++) {
       if (cleanSim(sims[i]) === cleanedIncomingSim && isCompatible(sims[i])) {
         if (isActivePhysical(i)) return { index: i, mismatch: false }
-        if (firstMatch === null) firstMatch = i
+        if (!hasActivePhysical && firstMatch === null) firstMatch = i
       }
     }
     if (firstMatch !== null) return { index: firstMatch, mismatch: false }
@@ -281,24 +288,25 @@ export function resolveTargetWalletIndex({
 
   // Priority 4: Active inserted SIMs matching the sender carrier network
   // (Prevents an SMS on a newly swapped SIM from corrupting a removed wallet of the same carrier)
-  const activeIndices = []
-  for (let i = 0; i < sims.length; i++) {
-    if (isActivePhysical(i) && cleanSim(sims[i])) activeIndices.push(i)
-  }
-  if (activeIndices.length > 0 && network) {
+  if (hasActivePhysical && network) {
     const activeMatches = activeIndices.filter(i => getNetworkFromSim(sims[i]) === network)
     if (activeMatches.length > 0) {
       return { index: activeMatches.includes(walletSlot) ? walletSlot : activeMatches[0], mismatch: false }
     }
   }
 
-  // Priority 5: Reported walletSlot if configured and compatible with sender carrier
-  if (inRange(walletSlot) && cleanSim(sims[walletSlot]) && isCompatible(sims[walletSlot])) {
+  // Priority 5: Reported walletSlot if configured, active (when physicalSlots set), and compatible
+  if (
+    inRange(walletSlot) &&
+    cleanSim(sims[walletSlot]) &&
+    (!hasActivePhysical || isActivePhysical(walletSlot)) &&
+    isCompatible(sims[walletSlot])
+  ) {
     return { index: walletSlot, mismatch: false }
   }
 
   // Priority 6: Any configured SIM matching the sender carrier network (legacy fallback when no physicalSlots set)
-  if (network && activeIndices.length === 0) {
+  if (network && !hasActivePhysical) {
     const matches = []
     for (let i = 0; i < sims.length; i++) {
       if (getNetworkFromSim(sims[i]) === network) matches.push(i)
@@ -315,7 +323,7 @@ export function resolveTargetWalletIndex({
   }
 
   // Priority 8: Reported walletSlot is empty (no conflicting carrier configured on it)
-  if (inRange(walletSlot) && !cleanSim(sims[walletSlot]) && activeIndices.length === 0) {
+  if (inRange(walletSlot) && !cleanSim(sims[walletSlot]) && !hasActivePhysical) {
     return { index: walletSlot, mismatch: false }
   }
 

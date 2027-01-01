@@ -262,4 +262,33 @@ test('resolveTargetWalletIndex handles 10-slot swapped physical dual-SIM routing
     }),
     { index: null, mismatch: true }
   )
+
+  // Stale exact simNumber & walletSlot matching removed Etisalat wallet (slot 1) -> STILL blocked!
+  assert.deepEqual(
+    resolveTargetWalletIndex({
+      walletSlot: 1,
+      simNumber: '01111111111',
+      network: 'etisalat',
+      sims: ['01011111111', '01111111111', '01022222222', '', ''],
+      physicalSlots: [null, null, 0, null, null],
+      isBalance: true,
+      now,
+    }),
+    { index: null, mismatch: true }
+  )
+
+  // Stale pending balance inquiry on removed Vodafone wallet (slot 0) -> rejected in favor of active tray 0 (slot 2)
+  assert.deepEqual(
+    resolveTargetWalletIndex({
+      walletSlot: 0,
+      simNumber: '',
+      network: 'vodafone',
+      sims,
+      physicalSlots,
+      pendingBalanceCheck: { walletIndex: 0, at: now - 5000 },
+      isBalance: true,
+      now,
+    }),
+    { index: 2, mismatch: false }
+  )
 })

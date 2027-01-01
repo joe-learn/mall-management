@@ -137,6 +137,8 @@ export default function ShiftForm() {
   const [sims, setSims] = useState(createEmptySims)
   const [physicalSlots, setPhysicalSlots] = useState(createEmptyPhysicalSlots)
   const [showMoreSims, setShowMoreSims] = useState(false)
+  const [swapModal, setSwapModal] = useState(null)
+  const [reattachIndex, setReattachIndex] = useState(null)
   const [lastSaved, setLastSaved] = useState(null)
   const [smsPermissionDenied, setSmsPermissionDenied] = useState(false)
 
@@ -388,7 +390,6 @@ export default function ShiftForm() {
       const res = applyWalletBalance(pending.walletIndex, { type: 'balance_set', amount })
       const wName = latestStateRef.current.wallets[pending.walletIndex]?.wallet_name || 'المحفظة'
       pendingBalanceCheckRef.current = { ...pending, ussdHandled: true }
-      window.pendingBalanceWalletIndex = null
 
       if (res?.setOpening) {
         pushNotification(`✅ تم تسجيل رصيد البداية تلقائياً (${wName}): ${res.balanceAfter} جنيه`, 'success', `balance_${pending.walletIndex}`)
@@ -623,6 +624,84 @@ export default function ShiftForm() {
     return null
   }
 
+  const isSlotArchived = (idx) => !!sims[idx] && physicalSlots[idx] !== 0 && physicalSlots[idx] !== 1
+
+  function findDuplicateSimSlot(normalizedNumber, ignoreIndex = -1) {
+    if (!normalizedNumber) return -1
+    const list = latestStateRef.current.sims
+    for (let idx = 0; idx < list.length; idx++) {
+      if (idx !== ignoreIndex && list[idx] && list[idx] === normalizedNumber) {
+        return idx
+      }
+    }
+    return -1
+  }
+
+  function startSimSwap(oldIndex) {
+    const phys = latestStateRef.current.physicalSlots[oldIndex]
+    if (phys !== 0 && phys !== 1) {
+      alert('الشريحة دي مش مركّبة حالياً في SIM 1 أو SIM 2.')
+      return
+    }
+    const currentSims = latestStateRef.current.sims
+    const currentWallets = latestStateRef.current.wallets
+    const nextIdx = currentSims.findIndex(
+      (s, idx) => !s && currentWallets[idx]?.opening === '' && currentWallets[idx]?.closing === ''
+    )
+    if (nextIdx === -1) {
+      alert('تم استخدام كل الـ 10 شرائح في هذه الوردية.')
+      return
+    }
+    setReattachIndex(null)
+    setSwapModal({ oldIndex, targetIndex: nextIdx, physicalSlot: phys, newNumber: '' })
+  }
+
+  async function confirmSimSwap() {
+    if (!swapModal || !shift?.id) return
+    const newNumber = toLatinDigits(swapModal.newNumber).replace(/\s/g, '')
+    if (!/^01[0125][0-9]{8}$/.test(newNumber)) {
+      alert('من فضلك أدخل رقم موبايل مصري صحيح (11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015)')
+      return
+    }
+    const dupIdx = findDuplicateSimSlot(newNumber)
+    if (dupIdx !== -1) {
+      alert(`الرقم ده مسجّل بالفعل في محفظة ${dupIdx + 1}!\nلو ركّبته تاني في الموبايل اضغط «إعادة تركيب» على محفظة ${dupIdx + 1} عشان تكمل على نفس رصيدها بدون تداخل.`)
+      return
+    }
+
+    const { oldIndex, targetIndex, physicalSlot } = swapModal
+    const currentSims = latestStateRef.current.sims
+    const currentPhys = latestStateRef.current.physicalSlots
+    const rows = [
+      { shift_id: shift.id, slot_number: oldIndex + 1, sim_number: currentSims[oldIndex] || '', physical_slot: null },
+      { shift_id: shift.id, slot_number: targetIndex + 1, sim_number: newNumber, physical_slot: physicalSlot },
+    ]
+    const { error } = await supabase.from('sim_numbers').upsert(rows, { onConflict: 'shift_id,slot_number' })
+    if (error) {
+      alert('تعذر تنفيذ التبديل: ' + error.message)
+      return
+    }
+
+    const nextSims = [...currentSims]
+    nextSims[targetIndex] = newNumber
+    const nextPhys = [...currentPhys]
+    nextPhys[oldIndex] = null
+    nextPhys[targetIndex] = physicalSlot
+    latestStateRef.current = { ...latestStateRef.current, sims: nextSims, physicalSlots: nextPhys }
+    setSims(nextSims)
+    setPhysicalSlots(nextPhys)
+    pendingBalanceCheckRef.current = null
+    if (targetIndex >= INITIAL_VISIBLE_SLOTS) setShowMoreSims(true)
+    setSwapModal(null)
+    scheduleSave()
+    const trayLabel = physicalSlot === 0 ? 'SIM 1' : 'SIM 2'
+    pushNotification(
+      `✅ تم حفظ محفظة ${oldIndex + 1} بكل أرقامها وتفعيل محفظة ${targetIndex + 1} على ${trayLabel} — اضغط «استعلام الرصيد» الآن`,
+      'success',
+      'sim_swap'
+    )
+  }
+
   async function assignPhysicalSlot(slotIdx, targetPhysical) {
     if (!shift?.id) return
     const prevPhys = latestStateRef.current.physicalSlots
@@ -660,6 +739,8 @@ export default function ShiftForm() {
 
     latestStateRef.current = { ...latestStateRef.current, physicalSlots: nextPhys }
     setPhysicalSlots(nextPhys)
+    setReattachIndex(null)
+    pendingBalanceCheckRef.current = null
     if (targetPhysical === 0 || targetPhysical === 1) {
       const trayLabel = targetPhysical === 0 ? 'SIM 1' : 'SIM 2'
       const swappedNote = swappedIdx !== -1
@@ -672,7 +753,12 @@ export default function ShiftForm() {
   }
 
   async function saveSim(i, value) {
-    const normalized = toLatinDigits(value)
+    const normalized = toLatinDigits(value).replace(/\s/g, '')
+    const dupIdx = findDuplicateSimSlot(normalized, i)
+    if (dupIdx !== -1) {
+      alert(`الرقم ده مسجّل بالفعل في محفظة ${dupIdx + 1}!\nلو ركّبته تاني في الموبايل اضغط «إعادة تركيب» على محفظة ${dupIdx + 1} عشان تكمل على نفس رصيدها بدون تداخل.`)
+      return false
+    }
     const currentSims = latestStateRef.current.sims
     const currentPhys = latestStateRef.current.physicalSlots
     const nextPhysVal = getAutoPhysicalSlot(i, normalized, currentSims, currentPhys)
@@ -918,6 +1004,10 @@ export default function ShiftForm() {
   }
 
   async function initiateCall() {
+    if (isSlotArchived(transferWallet)) {
+      alert('هذه الشريحة محفوظة (غير مركّبة حالياً في الموبايل) — أعد تركيبها على SIM 1 أو SIM 2 أولاً.')
+      return
+    }
     const amountNum = Number(transferAmount)
     if (!transferAmount || !(amountNum > 0)) { alert('اكتب مبلغاً أكبر من صفر'); return }
     if (!transferPhone) { alert('اكتب رقم المستلم'); return }
@@ -1089,10 +1179,13 @@ export default function ShiftForm() {
       alert('مفيش رقم شريحة — روح قسم الشرائح وسجل الرقم أول')
       return
     }
+    if (isSlotArchived(walletIndex)) {
+      alert('هذه الشريحة محفوظة (غير مركّبة حالياً في الموبايل) — أعد تركيبها على SIM 1 أو SIM 2 أولاً لتجنب تداخل الأرصدة.')
+      return
+    }
     const ussdCode = '*9*13#'
     const checkStartedAt = Date.now()
     pendingBalanceCheckRef.current = { walletIndex, at: checkStartedAt, ussdHandled: false }
-    window.pendingBalanceWalletIndex = walletIndex
 
     if (window.Capacitor?.isNativePlatform()) {
       try {
@@ -1112,7 +1205,6 @@ export default function ShiftForm() {
             const res = applyWalletBalance(walletIndex, { type: 'balance_set', amount })
             const wName = latestStateRef.current.wallets[walletIndex]?.wallet_name || 'المحفظة'
             pendingBalanceCheckRef.current = { walletIndex, at: Date.now(), ussdHandled: true }
-            window.pendingBalanceWalletIndex = null
             if (res?.setOpening) {
               pushNotification(`✅ تم تسجيل رصيد البداية تلقائياً (${wName}): ${res.balanceAfter} جنيه`, 'success', `balance_${walletIndex}`)
             } else if (res) {
@@ -1185,6 +1277,72 @@ export default function ShiftForm() {
             </div>
           )
         })}
+      </div>
+    )
+  }
+
+  const renderSwapPanel = (slotIdx) => {
+    if (!swapModal || swapModal.oldIndex !== slotIdx) return null
+    const trayLabel = swapModal.physicalSlot === 0 ? 'SIM 1' : 'SIM 2'
+    const previewNet = getNetworkInfo(swapModal.newNumber)
+    return (
+      <div style={{
+        marginTop: '12px',
+        padding: '12px',
+        borderRadius: '12px',
+        backgroundColor: '#fffbeb',
+        border: '2px solid #f59e0b',
+      }}>
+        <p style={{ margin: '0 0 6px', fontWeight: '800', fontSize: '14px', color: '#92400e' }}>
+          🔄 تبديل محفظة {swapModal.oldIndex + 1} بشريحة جديدة على {trayLabel}
+        </p>
+        <p style={{ margin: '0 0 10px', fontSize: '12px', color: '#78350f', lineHeight: '1.6' }}>
+          محفظة {swapModal.oldIndex + 1} (<span dir="ltr">{sims[swapModal.oldIndex]}</span>) هتتحفظ بكل أرقامها وعملياتها لنهاية الوردية، والشريحة الجديدة هتتسجل في <strong>محفظة {swapModal.targetIndex + 1}</strong> على <strong>{trayLabel}</strong>.
+        </p>
+        <input
+          style={{ ...styles.input3d, textAlign: 'center', fontWeight: '700', letterSpacing: '1px' }}
+          type="tel"
+          inputMode="numeric"
+          lang="en"
+          dir="ltr"
+          placeholder="01xxxxxxxxx"
+          value={swapModal.newNumber}
+          onChange={e => setSwapModal({ ...swapModal, newNumber: toLatinDigits(e.target.value) })}
+          autoFocus
+        />
+        {previewNet && (
+          <div style={{
+            marginTop: '8px', padding: '6px 10px', borderRadius: '8px',
+            backgroundColor: previewNet.color, color: '#fff',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+            fontWeight: '700', fontSize: '13px',
+          }}>
+            <img src={previewNet.logo} alt="" style={{ width: '20px', height: '20px', objectFit: 'contain' }} />
+            <span>{previewNet.name}</span>
+          </div>
+        )}
+        <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+          <button
+            type="button"
+            onClick={confirmSimSwap}
+            style={{
+              flex: 1, padding: '10px', borderRadius: '8px', border: 'none',
+              backgroundColor: '#16a34a', color: '#fff', fontWeight: '800', fontSize: '14px', cursor: 'pointer',
+            }}
+          >
+            تأكيد التبديل
+          </button>
+          <button
+            type="button"
+            onClick={() => setSwapModal(null)}
+            style={{
+              padding: '10px 14px', borderRadius: '8px', border: '1px solid #cbd5e1',
+              backgroundColor: '#fff', color: '#475569', fontWeight: '700', fontSize: '14px', cursor: 'pointer',
+            }}
+          >
+            إلغاء
+          </button>
+        </div>
       </div>
     )
   }
@@ -1278,6 +1436,9 @@ export default function ShiftForm() {
                   <img src={walletNetwork.logo} alt="" style={{ width: '18px', height: '18px', objectFit: 'contain' }} />
                 )}
                 <span>{w.wallet_name}</span>
+                {physicalSlots[idx] === 0 && <span style={{ fontSize: '11px', opacity: 0.85 }}>(SIM 1)</span>}
+                {physicalSlots[idx] === 1 && <span style={{ fontSize: '11px', opacity: 0.85 }}>(SIM 2)</span>}
+                {isSlotArchived(idx) && <span style={{ fontSize: '11px', opacity: 0.85 }}>🔒</span>}
               </button>
             )
           })}
@@ -1316,128 +1477,170 @@ export default function ShiftForm() {
             </div>
           </div>
 
-          {/* خانة المبلغ كبيرة */}
-          <div>
-            <label style={styles.transferLabel}>المبلغ</label>
-            <NumericInput style={styles.transferInputLarge} placeholder="0"
-              value={transferAmount} onValueChange={setTransferAmount} />
-          </div>
-
-          {/* خانة الرقم كبيرة */}
-          <div>
-            <label style={styles.transferLabel}>رقم المستلم</label>
-            <input style={styles.transferInputLarge} type="tel" inputMode="numeric" lang="en" dir="ltr" placeholder="01xxxxxxxxx"
-              value={transferPhone} onChange={e => setTransferPhone(toLatinDigits(e.target.value))} />
-          </div>
-
-          {/* عمولة الإرسال */}
-          <div>
-            <label style={styles.transferLabel}>عمولة الإرسال (جنيه)</label>
-            <NumericInput
-              style={{ ...styles.transferInputLarge, fontSize: '20px', padding: '12px' }}
-              placeholder={autoSendComm > 0 ? `تلقائي: ${autoSendComm}` : '0 (اختياري)'}
-              value={transferCommission}
-              onValueChange={setTransferCommission}
-            />
-            <p style={{ fontSize: '12px', color: 'var(--slate-500)', marginTop: '4px', textAlign: 'right' }}>
-              قاعدة الفرع للإرسال: {formatCommissionRule(branchCommission, 'send')}
-            </p>
-          </div>
-
-          {/* ملخص التحصيل من العميل */}
-          {transferAmtNum > 0 && (
-            <div style={{ backgroundColor: '#eef2ff', border: '2px solid var(--primary)', borderRadius: '12px', padding: '12px 14px' }}>
-              <p style={{ margin: '0 0 6px', fontWeight: '800', fontSize: '14px', color: 'var(--primary)' }}>ملخص التحصيل من العميل</p>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '4px' }}>
-                <span style={{ color: '#555' }}>مبلغ التحويل</span>
-                <span dir="ltr" style={{ fontWeight: '700' }}>{transferAmtNum} ج</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '6px' }}>
-                <span style={{ color: '#555' }}>عمولة الإرسال</span>
-                <span dir="ltr" style={{ fontWeight: '700' }}>{effectiveSendComm} ج</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '16px', borderTop: '1px solid #c7d2fe', paddingTop: '6px' }}>
-                <span style={{ fontWeight: '800', color: '#1e1b4b' }}>المطلوب تحصيله من العميل كاش</span>
-                <span dir="ltr" style={{ fontWeight: '800', color: '#1e1b4b' }}>{roundMoney(transferAmtNum + effectiveSendComm)} ج</span>
-              </div>
-              <p style={{ margin: '6px 0 0', fontSize: '12px', color: '#64748b' }}>
-                أضف مصاريف الشبكة إن وُجدت حتى لا يحدث عجز.
+          {/* شاشة التحويل للشرائح الشغالة فقط — المحفوظة للعرض أو إعادة التركيب */}
+          {isSlotArchived(transferWallet) ? (
+            <div style={{
+              backgroundColor: '#f8fafc',
+              border: '2px solid #cbd5e1',
+              borderRadius: '14px',
+              padding: '16px',
+              textAlign: 'center',
+            }}>
+              <p style={{ margin: '0 0 8px', fontWeight: '800', fontSize: '16px', color: '#334155' }}>
+                🔒 هذه الشريحة محفوظة (متشالة من الموبايل)
               </p>
-            </div>
-          )}
-
-          {/* كود التحويل */}
-          {transferAmount && transferPhone && (
-            <div style={{ ...styles.ussdBox, border: `2px dashed ${C.blue}` }}>
-              <p style={styles.ussdLabel}>كود التحويل</p>
-              <p style={{ ...styles.ussdCode, color: C.blue }}>
-                {generateUssdCode(network?.name, transferPhone, transferAmount)}
+              <p style={{ margin: '0 0 12px', fontSize: '13px', color: '#64748b', lineHeight: '1.6' }}>
+                رصيدها وعملياتها محفوظة لنهاية الوردية بدون أي تداخل مع الشرائح الجديدة. يمكنك مراجعة العمليات بالأسفل أو إعادة تركيبها في الموبايل:
               </p>
-            </div>
-          )}
-
-          {/* Commission Override Toggle (for Receive) */}
-          <div style={{ backgroundColor: cashCommission ? '#e8f5e9' : '#f5f5f5', border: `2px solid ${cashCommission ? '#4caf50' : '#ccc'}`, borderRadius: '12px', padding: '14px', marginBottom: '10px', transition: 'all 0.3s' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <label style={{ fontSize: '15px', fontWeight: 'bold', color: cashCommission ? '#2e7d32' : '#666' }}>
-                تعديل عمولة الاستقبال مؤقتاً
-              </label>
-              <button onClick={() => setCashCommission(!cashCommission)}
-                style={{ width: '52px', height: '28px', borderRadius: '14px', border: 'none', cursor: 'pointer',
-                  backgroundColor: cashCommission ? '#4caf50' : '#ccc', position: 'relative', transition: 'background-color 0.3s' }}>
-                <span style={{ position: 'absolute', top: '3px', width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#fff', transition: 'left 0.3s',
-                  left: cashCommission ? '27px' : '3px', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
-              </button>
-            </div>
-            <p style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
-              قاعدة الفرع للاستقبال: {formatCommissionRule(branchCommission, 'receive')}
-            </p>
-            {cashCommission && (
-              <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <label style={{ fontSize: '14px', color: '#555' }}>مبلغ العمولة:</label>
-                <NumericInput value={commissionRate} onValueChange={setCommissionRate}
-                  style={{ width: '90px', padding: '8px 10px', border: '2px solid #4caf50', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold' }} />
-                <span style={{ fontSize: '14px', color: '#555' }}>جنيه</span>
-              </div>
-            )}
-            {cashCommission && (
-              <p style={{ fontSize: '12px', color: '#666', marginTop: '8px' }}>
-                ℹ️ تتسجل العمولة في سجل العملية فقط (بدون تكرارها في حركات الدرج لتجنب العجز).
-              </p>
-            )}
-          </div>
-
-          {/* زرار الاتصال — يظهر فقط لو مفيش تحويل معلق */}
-          {!pendingTransfer && (
-            <button style={{ ...styles.transferBtn, opacity: isCalling ? 0.6 : 1, cursor: isCalling ? 'wait' : 'pointer' }} onClick={initiateCall} disabled={isCalling}>
-              <PhoneIcon style={{ width: 26, height: 26 }} />
-              <span style={{ fontSize: '22px', fontWeight: 'bold', marginRight: '10px' }}>
-                {isCalling ? 'جاري الاتصال...' : 'اتصل للتحويل'}
-              </span>
-            </button>
-          )}
-
-          {/* تحويل معلق — في انتظار تأكيد SMS */}
-          {pendingTransfer && (
-            <div style={styles.confirmBox}>
-              <p style={{ fontWeight: 'bold', fontSize: '18px', color: '#333', marginBottom: '8px', textAlign: 'center' }}>
-                ⏳ في انتظار تأكيد SMS...
-              </p>
-              <p style={{ textAlign: 'center', color: '#555', marginBottom: '16px', fontSize: '16px' }}>
-                {pendingTransfer.amount} جنيه ← {pendingTransfer.to_number}
-              </p>
-              <p style={{ textAlign: 'center', color: '#888', fontSize: '13px', marginBottom: '16px' }}>
-                التحويل هيتأكد تلقائياً لما الرسالة توصل
-              </p>
-              <div style={{ display: 'flex', gap: '10px' }}>
-                <button style={{ ...styles.confirmYesBtn }} onClick={() => confirmTransferManually(pendingTransfer.id)}>
-                  تأكيد يدوي
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={() => assignPhysicalSlot(transferWallet, 0)}
+                  style={{
+                    flex: 1, padding: '10px', borderRadius: '8px', border: 'none',
+                    backgroundColor: '#2e7d32', color: '#fff', fontWeight: '700', fontSize: '14px', cursor: 'pointer',
+                  }}
+                >
+                  تركيب في SIM 1
                 </button>
-                <button style={{ ...styles.confirmNoBtn }} onClick={() => cancelTransfer(pendingTransfer.id)}>
-                  إلغاء التحويل
+                <button
+                  type="button"
+                  onClick={() => assignPhysicalSlot(transferWallet, 1)}
+                  style={{
+                    flex: 1, padding: '10px', borderRadius: '8px', border: 'none',
+                    backgroundColor: '#1565c0', color: '#fff', fontWeight: '700', fontSize: '14px', cursor: 'pointer',
+                  }}
+                >
+                  تركيب في SIM 2
                 </button>
               </div>
             </div>
+          ) : (
+            <>
+              {/* خانة المبلغ كبيرة */}
+              <div>
+                <label style={styles.transferLabel}>المبلغ</label>
+                <NumericInput style={styles.transferInputLarge} placeholder="0"
+                  value={transferAmount} onValueChange={setTransferAmount} />
+              </div>
+
+              {/* خانة الرقم كبيرة */}
+              <div>
+                <label style={styles.transferLabel}>رقم المستلم</label>
+                <input style={styles.transferInputLarge} type="tel" inputMode="numeric" lang="en" dir="ltr" placeholder="01xxxxxxxxx"
+                  value={transferPhone} onChange={e => setTransferPhone(toLatinDigits(e.target.value))} />
+              </div>
+
+              {/* عمولة الإرسال */}
+              <div>
+                <label style={styles.transferLabel}>عمولة الإرسال (جنيه)</label>
+                <NumericInput
+                  style={{ ...styles.transferInputLarge, fontSize: '20px', padding: '12px' }}
+                  placeholder={autoSendComm > 0 ? `تلقائي: ${autoSendComm}` : '0 (اختياري)'}
+                  value={transferCommission}
+                  onValueChange={setTransferCommission}
+                />
+                <p style={{ fontSize: '12px', color: 'var(--slate-500)', marginTop: '4px', textAlign: 'right' }}>
+                  قاعدة الفرع للإرسال: {formatCommissionRule(branchCommission, 'send')}
+                </p>
+              </div>
+
+              {/* ملخص التحصيل من العميل */}
+              {transferAmtNum > 0 && (
+                <div style={{ backgroundColor: '#eef2ff', border: '2px solid var(--primary)', borderRadius: '12px', padding: '12px 14px' }}>
+                  <p style={{ margin: '0 0 6px', fontWeight: '800', fontSize: '14px', color: 'var(--primary)' }}>ملخص التحصيل من العميل</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '4px' }}>
+                    <span style={{ color: '#555' }}>مبلغ التحويل</span>
+                    <span dir="ltr" style={{ fontWeight: '700' }}>{transferAmtNum} ج</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px', marginBottom: '6px' }}>
+                    <span style={{ color: '#555' }}>عمولة الإرسال</span>
+                    <span dir="ltr" style={{ fontWeight: '700' }}>{effectiveSendComm} ج</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '16px', borderTop: '1px solid #c7d2fe', paddingTop: '6px' }}>
+                    <span style={{ fontWeight: '800', color: '#1e1b4b' }}>المطلوب تحصيله من العميل كاش</span>
+                    <span dir="ltr" style={{ fontWeight: '800', color: '#1e1b4b' }}>{roundMoney(transferAmtNum + effectiveSendComm)} ج</span>
+                  </div>
+                  <p style={{ margin: '6px 0 0', fontSize: '12px', color: '#64748b' }}>
+                    أضف مصاريف الشبكة إن وُجدت حتى لا يحدث عجز.
+                  </p>
+                </div>
+              )}
+
+              {/* كود التحويل */}
+              {transferAmount && transferPhone && (
+                <div style={{ ...styles.ussdBox, border: `2px dashed ${C.blue}` }}>
+                  <p style={styles.ussdLabel}>كود التحويل</p>
+                  <p style={{ ...styles.ussdCode, color: C.blue }}>
+                    {generateUssdCode(network?.name, transferPhone, transferAmount)}
+                  </p>
+                </div>
+              )}
+
+              {/* Commission Override Toggle (for Receive) */}
+              <div style={{ backgroundColor: cashCommission ? '#e8f5e9' : '#f5f5f5', border: `2px solid ${cashCommission ? '#4caf50' : '#ccc'}`, borderRadius: '12px', padding: '14px', marginBottom: '10px', transition: 'all 0.3s' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label style={{ fontSize: '15px', fontWeight: 'bold', color: cashCommission ? '#2e7d32' : '#666' }}>
+                    تعديل عمولة الاستقبال مؤقتاً
+                  </label>
+                  <button onClick={() => setCashCommission(!cashCommission)}
+                    style={{ width: '52px', height: '28px', borderRadius: '14px', border: 'none', cursor: 'pointer',
+                      backgroundColor: cashCommission ? '#4caf50' : '#ccc', position: 'relative', transition: 'background-color 0.3s' }}>
+                    <span style={{ position: 'absolute', top: '3px', width: '22px', height: '22px', borderRadius: '50%', backgroundColor: '#fff', transition: 'left 0.3s',
+                      left: cashCommission ? '27px' : '3px', boxShadow: '0 1px 3px rgba(0,0,0,0.3)' }} />
+                  </button>
+                </div>
+                <p style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
+                  قاعدة الفرع للاستقبال: {formatCommissionRule(branchCommission, 'receive')}
+                </p>
+                {cashCommission && (
+                  <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <label style={{ fontSize: '14px', color: '#555' }}>مبلغ العمولة:</label>
+                    <NumericInput value={commissionRate} onValueChange={setCommissionRate}
+                      style={{ width: '90px', padding: '8px 10px', border: '2px solid #4caf50', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold' }} />
+                    <span style={{ fontSize: '14px', color: '#555' }}>جنيه</span>
+                  </div>
+                )}
+                {cashCommission && (
+                  <p style={{ fontSize: '12px', color: '#666', marginTop: '8px' }}>
+                    ℹ️ تتسجل العمولة في سجل العملية فقط (بدون تكرارها في حركات الدرج لتجنب العجز).
+                  </p>
+                )}
+              </div>
+
+              {/* زرار الاتصال — يظهر فقط لو مفيش تحويل معلق */}
+              {!pendingTransfer && (
+                <button style={{ ...styles.transferBtn, opacity: isCalling ? 0.6 : 1, cursor: isCalling ? 'wait' : 'pointer' }} onClick={initiateCall} disabled={isCalling}>
+                  <PhoneIcon style={{ width: 26, height: 26 }} />
+                  <span style={{ fontSize: '22px', fontWeight: 'bold', marginRight: '10px' }}>
+                    {isCalling ? 'جاري الاتصال...' : 'اتصل للتحويل'}
+                  </span>
+                </button>
+              )}
+
+              {/* تحويل معلق — في انتظار تأكيد SMS */}
+              {pendingTransfer && (
+                <div style={styles.confirmBox}>
+                  <p style={{ fontWeight: 'bold', fontSize: '18px', color: '#333', marginBottom: '8px', textAlign: 'center' }}>
+                    ⏳ في انتظار تأكيد SMS...
+                  </p>
+                  <p style={{ textAlign: 'center', color: '#555', marginBottom: '16px', fontSize: '16px' }}>
+                    {pendingTransfer.amount} جنيه ← {pendingTransfer.to_number}
+                  </p>
+                  <p style={{ textAlign: 'center', color: '#888', fontSize: '13px', marginBottom: '16px' }}>
+                    التحويل هيتأكد تلقائياً لما الرسالة توصل
+                  </p>
+                  <div style={{ display: 'flex', gap: '10px' }}>
+                    <button style={{ ...styles.confirmYesBtn }} onClick={() => confirmTransferManually(pendingTransfer.id)}>
+                      تأكيد يدوي
+                    </button>
+                    <button style={{ ...styles.confirmNoBtn }} onClick={() => cancelTransfer(pendingTransfer.id)}>
+                      إلغاء التحويل
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
           {/* Persistent Notifications */}
@@ -1473,7 +1676,7 @@ export default function ShiftForm() {
                       ambiguous: 'يحتاج مراجعة',
                       failed: 'فشل',
                     }
-                    const isSent = sims.includes(t.from_number)
+                    const isSent = t.is_receive !== true
                     const directionBadge = isSent
                       ? { label: 'صادر', bg: '#ffebee', color: '#c62828', border: '#ef9a9a' }
                       : { label: 'وارد', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
@@ -1777,15 +1980,20 @@ export default function ShiftForm() {
               const hasData = !!sim || wallet.opening !== '' || wallet.closing !== '' || phys != null
               if (i >= INITIAL_VISIBLE_SLOTS && !showMoreSims && !hasData) return null
               const network = getNetworkInfo(sim)
+              const archived = isSlotArchived(i)
               const physBadge = !sim
                 ? null
                 : phys === 0
                   ? { label: 'SIM 1', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
                   : phys === 1
                     ? { label: 'SIM 2', bg: '#e3f2fd', color: '#1565c0', border: '#90caf9' }
-                    : { label: 'محفوظة', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' }
+                    : { label: '🔒 محفوظة', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' }
               return (
-                <div key={i} style={{ ...styles.card, boxShadow: `inset -4px 0 0 ${network?.color || C.blue}, 0 4px 15px ${network?.color || C.blue}30` }}>
+                <div key={i} style={{
+                  ...styles.card,
+                  backgroundColor: archived ? '#f8fafc' : '#fff',
+                  boxShadow: `inset -4px 0 0 ${archived ? '#94a3b8' : (network?.color || C.blue)}, 0 4px 15px ${archived ? '#94a3b8' : (network?.color || C.blue)}25`,
+                }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <p style={styles.machineName}>{wallet.wallet_name}</p>
@@ -1799,7 +2007,7 @@ export default function ShiftForm() {
                       )}
                     </div>
                     {sim ? (
-                      <div style={{ backgroundColor: network?.color || C.blue, padding: '6px 14px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ backgroundColor: archived ? '#64748b' : (network?.color || C.blue), padding: '6px 14px', borderRadius: '20px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                         {network?.logo && <img src={network.logo} alt="" style={{ width: '22px', height: '22px', objectFit: 'contain' }} />}
                         <span dir="ltr" style={{ color: '#fff', fontSize: '14px', fontWeight: 'bold' }}>{sim}</span>
                       </div>
@@ -1820,16 +2028,77 @@ export default function ShiftForm() {
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: '10px', marginTop: '14px' }}>
-                    <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: network?.color || C.blue }}
-                      onClick={() => handleTransfer(i)}>
-                      <PhoneIcon /> تحويل
-                    </button>
-                    <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#607d8b' }}
-                      onClick={() => checkWalletBalance(i)}>
-                      <WalletIcon /> استعلام الرصيد
-                    </button>
-                  </div>
+                  {archived ? (
+                    <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', gap: '10px' }}>
+                        <button
+                          type="button"
+                          style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#475569' }}
+                          onClick={() => handleTransfer(i)}
+                        >
+                          📋 عرض العمليات
+                        </button>
+                        <button
+                          type="button"
+                          style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#0284c7' }}
+                          onClick={() => setReattachIndex(reattachIndex === i ? null : i)}
+                        >
+                          ↩️ إعادة تركيب
+                        </button>
+                      </div>
+                      {reattachIndex === i && (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button
+                            type="button"
+                            onClick={() => assignPhysicalSlot(i, 0)}
+                            style={{
+                              flex: 1, padding: '8px', borderRadius: '8px', border: 'none',
+                              backgroundColor: '#2e7d32', color: '#fff', fontWeight: '700', fontSize: '13px', cursor: 'pointer',
+                            }}
+                          >
+                            تركيب في SIM 1
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => assignPhysicalSlot(i, 1)}
+                            style={{
+                              flex: 1, padding: '8px', borderRadius: '8px', border: 'none',
+                              backgroundColor: '#1565c0', color: '#fff', fontWeight: '700', fontSize: '13px', cursor: 'pointer',
+                            }}
+                          >
+                            تركيب في SIM 2
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div style={{ display: 'flex', gap: '10px' }}>
+                        <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: network?.color || C.blue }}
+                          onClick={() => handleTransfer(i)}>
+                          <PhoneIcon /> تحويل
+                        </button>
+                        <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#607d8b' }}
+                          onClick={() => checkWalletBalance(i)}>
+                          <WalletIcon /> استعلام الرصيد
+                        </button>
+                      </div>
+                      {(phys === 0 || phys === 1) && (
+                        <button
+                          type="button"
+                          onClick={() => startSimSwap(i)}
+                          style={{
+                            width: '100%', padding: '9px 12px', borderRadius: '10px',
+                            border: '1.5px solid #f59e0b', backgroundColor: '#fffbeb',
+                            color: '#b45309', fontWeight: '800', fontSize: '13px', cursor: 'pointer',
+                          }}
+                        >
+                          🔄 شريحة خلصت — تبديل بشريحة جديدة
+                        </button>
+                      )}
+                      {renderSwapPanel(i)}
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -2092,9 +2361,14 @@ export default function ShiftForm() {
                       <input style={styles.input3d} type="text" inputMode="numeric" lang="en" dir="ltr" placeholder="مثال: 01012345678"
                         value={editingSimValue}
                         onChange={e => {
-                          const normalized = toLatinDigits(e.target.value)
+                          const normalized = toLatinDigits(e.target.value).replace(/\s/g, '')
                           setEditingSimValue(normalized)
                           if (normalized.length >= 11) {
+                            const dupIdx = findDuplicateSimSlot(normalized, i)
+                            if (dupIdx !== -1) {
+                              pushNotification(`⚠️ الرقم ده مسجّل بالفعل في محفظة ${dupIdx + 1} — استخدم «إعادة تركيب» بدل التكرار`, 'warning', 'sim_dup')
+                              return
+                            }
                             const currentSims = latestStateRef.current.sims
                             const currentPhys = latestStateRef.current.physicalSlots
                             const nextPhysVal = getAutoPhysicalSlot(i, normalized, currentSims, currentPhys)
@@ -2166,6 +2440,20 @@ export default function ShiftForm() {
                           })}
                         </div>
                       )}
+                      {sim && (phys === 0 || phys === 1) && (
+                        <button
+                          type="button"
+                          onClick={() => startSimSwap(i)}
+                          style={{
+                            width: '100%', marginTop: '8px', padding: '9px 12px', borderRadius: '10px',
+                            border: '1.5px solid #f59e0b', backgroundColor: '#fffbeb',
+                            color: '#b45309', fontWeight: '800', fontSize: '13px', cursor: 'pointer',
+                          }}
+                        >
+                          🔄 شريحة خلصت — تبديل بشريحة جديدة
+                        </button>
+                      )}
+                      {renderSwapPanel(i)}
                     </div>
                   )}
                 </div>
