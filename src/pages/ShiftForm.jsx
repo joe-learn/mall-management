@@ -13,6 +13,9 @@ import { PhoneIcon, WalletIcon, ArrowUpIcon, ArrowDownIcon, TrashIcon, CheckCirc
 
 const Phone = registerPlugin('Phone')
 
+function getCairoToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date())
+}
 
 export default function ShiftForm() {
   const { profile, signOut } = useAuth()
@@ -94,6 +97,10 @@ export default function ShiftForm() {
     setNotifications(prev => prev.filter(n => n.id !== tag))
   }
 
+  const updateWallet = useCallback((i, field, value) => {
+    setWallets(prev => prev.map((w, idx) => (idx === i ? { ...w, [field]: value } : w)))
+  }, [])
+
   // --- Handle incoming SMS through the processor ---
   const handleSmsReceived = useCallback(async (sms) => {
     if (!shift?.id || !profile?.id) return
@@ -123,8 +130,10 @@ export default function ShiftForm() {
                     type: 'in',
                     amount: commAmt,
                     description: `عمولة كاش على استلام ${amount} ج.م`,
-                  }).select().single().then(({ data }) => {
-                    if (data) {
+                  }).select().single().then(({ data, error }) => {
+                    if (error) {
+                      pushNotification('⚠️ تعذر تسجيل العمولة في الدرج: ' + error.message, 'warning', 'comm_error')
+                    } else if (data) {
                       setMovements(prev => [...prev, data])
                       pushNotification(`💵 تم تسجيل عمولة ${commAmt} جنيه في الدرج`, 'info')
                     }
@@ -275,11 +284,19 @@ useEffect(() => {
 
     // بعد ٨ ساعات و١٠ دقائق (٤٩٠ دقيقة) تقفل تلقائي
     if (diffMinutes >= 490) {
-      clearInterval(checkShiftExpiry)
-      await saveNow()
-      await supabase.from('shifts')
+      const saved = await saveNow()
+      if (!saved) {
+        pushNotification('⚠️ تعذر حفظ بيانات الوردية قبل الإغلاق التلقائي', 'warning', 'save_error')
+        return
+      }
+      const { error } = await supabase.from('shifts')
         .update({ status: 'closed', end_time: new Date().toISOString() })
         .eq('id', shift.id)
+      if (error) {
+        pushNotification('⚠️ تعذر إغلاق الوردية تلقائياً: ' + error.message, 'warning', 'close_error')
+        return
+      }
+      clearInterval(checkShiftExpiry)
       setShift(null)
       setFawry([
         { machine_name: 'فوري رئيسي', opening: '', additions: '', collections: '', closing: '' },
@@ -309,7 +326,7 @@ useEffect(() => {
 
 async function openOrGetShift() {
   setLoading(true)
-  const today = new Date().toISOString().split('T')[0]
+  const today = getCairoToday()
 
   // جيب كل ورديات الموظف النهارده
   const { data: todayShifts } = await supabase
@@ -330,44 +347,15 @@ async function openOrGetShift() {
 }
 
 async function startShift() {
-  const today = new Date().toISOString().split('T')[0]
-
-  // شوف كام وردية عمل النهارده
-  const { data: todayShifts } = await supabase
-    .from('shifts')
-    .select('*')
-    .eq('employee_id', profile.id)
-    .eq('date', today)
-
-  const count = todayShifts?.length || 0
-
-  // لو عمل ٣ ورديات خلاص
-  if (count >= 3) {
-    alert('وصلت للحد الأقصى — ٣ ورديات في اليوم')
+  const { data: newShift, error } = await supabase.rpc('start_shift')
+  if (error) {
+    alert(error.message || 'تعذر بدء الوردية')
     return
   }
-
-  // لو في وردية مفتوحة متفتحش تانية
-  const openShift = todayShifts?.find(s => s.status === 'open')
-  if (openShift) {
-    setShift(openShift)
-    await loadShiftData(openShift.id)
-    return
+  if (newShift) {
+    setShift(newShift)
+    await loadShiftData(newShift.id)
   }
-
-  const { data: newShift } = await supabase
-    .from('shifts')
-    .insert({
-      employee_id: profile.id,
-      branch_id: profile.branch_id,
-      date: today,
-      start_time: new Date().toISOString(),
-      status: 'open',
-      shift_number: count + 1
-    })
-    .select().single()
-
-  if (newShift) setShift(newShift)
 }
 
   async function loadShiftData(shiftId) {
@@ -433,72 +421,116 @@ async function startShift() {
   }
 
   function updateFawry(i, field, value) { const u = [...fawry]; u[i][field] = value; setFawry(u) }
-  function updateWallet(i, field, value) { const u = [...wallets]; u[i][field] = value; setWallets(u) }
 
   async function saveSim(i, value) {
     const normalized = value.replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x0660)
-    const u = [...sims]; u[i] = normalized; setSims(u)
-    await supabase.from('sim_numbers').upsert(
+    const { error } = await supabase.from('sim_numbers').upsert(
       { shift_id: shift?.id, slot_number: i + 1, sim_number: normalized },
       { onConflict: 'shift_id,slot_number' }
     )
+    if (error) {
+      alert('تعذر حفظ رقم الشريحة: ' + error.message)
+      return false
+    }
+    const u = [...sims]; u[i] = normalized; setSims(u)
+    return true
   }
 
   async function deleteSim(i) {
     if (!window.confirm('هل تريد حذف رقم الشريحة؟')) return
-    const u = [...sims]; u[i] = ''; setSims(u)
-    await supabase.from('sim_numbers').upsert(
+    const { error } = await supabase.from('sim_numbers').upsert(
       { shift_id: shift.id, slot_number: i + 1, sim_number: '' },
       { onConflict: 'shift_id,slot_number' }
     )
+    if (error) {
+      alert('تعذر حذف رقم الشريحة: ' + error.message)
+      return
+    }
+    const u = [...sims]; u[i] = ''; setSims(u)
   }
 
   async function addMovement() {
-    if (!newMovement.amount) return
-    const { data } = await supabase.from('drawer_movements')
-      .insert({ ...newMovement, shift_id: shift.id }).select().single()
+    const amountNum = Number(newMovement.amount)
+    if (!newMovement.amount || !(amountNum > 0)) {
+      alert('من فضلك أدخل مبلغاً أكبر من صفر')
+      return
+    }
+    const { data, error } = await supabase.from('drawer_movements')
+      .insert({ ...newMovement, amount: amountNum, shift_id: shift.id }).select().single()
+    if (error || !data) {
+      alert('تعذر إضافة الحركة: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
     setMovements([...movements, data])
     setNewMovement({ type: 'in', amount: '', description: '' })
   }
 
   async function deleteMovement(id) {
     if (!window.confirm('هل تريد حذف هذه الحركة؟')) return
-    await supabase.from('drawer_movements').delete().eq('id', id)
+    const { error } = await supabase.from('drawer_movements').delete().eq('id', id)
+    if (error) {
+      alert('تعذر حذف الحركة: ' + error.message)
+      return
+    }
     setMovements(movements.filter(m => m.id !== id))
   }
 
   async function saveEditMovement() {
-    const { data } = await supabase.from('drawer_movements')
-      .update({ type: editingMovement.type, amount: editingMovement.amount, description: editingMovement.description })
+    const amountNum = Number(editingMovement.amount)
+    if (!(amountNum > 0)) {
+      alert('من فضلك أدخل مبلغاً أكبر من صفر')
+      return
+    }
+    const { data, error } = await supabase.from('drawer_movements')
+      .update({ type: editingMovement.type, amount: amountNum, description: editingMovement.description })
       .eq('id', editingMovement.id).select().single()
+    if (error || !data) {
+      alert('تعذر تعديل الحركة: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
     setMovements(movements.map(m => m.id === data.id ? data : m))
     setEditingMovement(null)
   }
 
   async function addInstapayTransaction() {
-    if (!newInstapay.amount) return
+    const amountNum = Number(newInstapay.amount)
+    if (!newInstapay.amount || !(amountNum > 0)) {
+      alert('من فضلك أدخل مبلغاً أكبر من صفر')
+      return
+    }
     const isOut = instapayType === 'out'
     const commissionVal = (!isOut && addCommissionToDrawer) ? (Number(instapayCommission) || 0) : 0
+    if (commissionVal < 0) {
+      alert('العمولة لا يمكن أن تكون بالسالب')
+      return
+    }
 
-    const { data } = await supabase.from('instapay_transactions')
+    const { data, error } = await supabase.from('instapay_transactions')
       .insert({
         shift_id: shift.id, employee_id: profile.id,
-        sender_name: newInstapay.sender_name, amount: Number(newInstapay.amount),
+        sender_name: newInstapay.sender_name, amount: amountNum,
         note: newInstapay.note, phone: newInstapay.phone,
         type: instapayType,
         commission: commissionVal
       }).select().single()
 
+    if (error || !data) {
+      alert('تعذر إضافة عملية إنستاباي: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
+
     setInstapayTransactions([data, ...instapayTransactions])
 
     if (!isOut && addCommissionToDrawer && commissionVal > 0) {
-      const { data: mData } = await supabase.from('drawer_movements').insert({
+      const { data: mData, error: mErr } = await supabase.from('drawer_movements').insert({
         shift_id: shift.id,
         type: 'in',
         amount: commissionVal,
-        description: `عمولة كاش إنستايباي على استقبال ${newInstapay.amount} ج.م`
+        description: `عمولة كاش إنستايباي على استقبال ${amountNum} ج.م`
       }).select().single()
-      if (mData) {
+      if (mErr) {
+        alert('تم تسجيل العملية لكن تعذر تسجيل العمولة في الدرج: ' + mErr.message)
+      } else if (mData) {
         setMovements(prev => [...prev, mData])
         pushNotification(`💵 تم تسجيل عمولة ${commissionVal} جنيه في الدرج`, 'info')
       }
@@ -511,21 +543,34 @@ async function startShift() {
 
   async function deleteInstapayTransaction(id) {
     if (!window.confirm('هل تريد حذف هذه العملية؟')) return
-    await supabase.from('instapay_transactions').delete().eq('id', id)
+    const { error } = await supabase.from('instapay_transactions').delete().eq('id', id)
+    if (error) {
+      alert('تعذر حذف العملية: ' + error.message)
+      return
+    }
     setInstapayTransactions(instapayTransactions.filter(t => t.id !== id))
   }
 
   async function saveEditInstapay() {
-    const { data } = await supabase.from('instapay_transactions')
+    const amountNum = Number(editingInstapay.amount)
+    if (!(amountNum > 0)) {
+      alert('من فضلك أدخل مبلغاً أكبر من صفر')
+      return
+    }
+    const { data, error } = await supabase.from('instapay_transactions')
       .update({
         sender_name: editingInstapay.sender_name,
-        amount: Number(editingInstapay.amount),
+        amount: amountNum,
         note: editingInstapay.note,
         phone: editingInstapay.phone,
         type: editingInstapay.type,
-        commission: Number(editingInstapay.commission) || 0
+        commission: Math.max(0, Number(editingInstapay.commission) || 0)
       })
       .eq('id', editingInstapay.id).select().single()
+    if (error || !data) {
+      alert('تعذر تعديل العملية: ' + (error?.message || 'خطأ غير معروف'))
+      return
+    }
     setInstapayTransactions(instapayTransactions.map(t => t.id === data.id ? data : t))
     setEditingInstapay(null)
   }
@@ -536,45 +581,65 @@ async function startShift() {
   }
 
   async function saveNow() {
-    if (!shift?.id) return
-    await Promise.all([
+    if (!shift?.id || shift?.status !== 'open') return true
+    const results = await Promise.all([
       ...fawry.map(machine =>
         supabase.from('fawry').upsert(
-          { 
-            machine_name: machine.machine_name, 
-            opening: Number(machine.opening) || 0, 
-            additions: Number(machine.additions) || 0, 
-            collections: Number(machine.collections) || 0, 
-            closing: Number(machine.closing) || 0, 
-            shift_id: shift.id 
+          {
+            machine_name: machine.machine_name,
+            opening: Number(machine.opening) || 0,
+            additions: Number(machine.additions) || 0,
+            collections: Number(machine.collections) || 0,
+            closing: Number(machine.closing) || 0,
+            shift_id: shift.id
           },
           { onConflict: 'shift_id,machine_name' }
         )
       ),
-      supabase.from('drawer').upsert({ 
-        shift_id: shift.id, 
-        opening: Number(drawerOpening) || 0, 
+      supabase.from('drawer').upsert({
+        shift_id: shift.id,
+        opening: Number(drawerOpening) || 0,
         closing: Number(drawerClosing) || 0
       }, { onConflict: 'shift_id' }),
       ...wallets.map(wallet =>
         supabase.from('wallets').upsert({ wallet_name: wallet.wallet_name, opening: Number(wallet.opening) || 0, closing: Number(wallet.closing) || 0, shift_id: shift.id }, { onConflict: 'shift_id,wallet_name' })
       ),
-      supabase.from('instagram').upsert({ 
-        opening: Number(instagram.opening) || 0, 
-        closing: (Number(instagram.opening) || 0) + instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0), 
-        shift_id: shift.id 
+      supabase.from('instagram').upsert({
+        opening: Number(instagram.opening) || 0,
+        closing: (Number(instagram.opening) || 0) + instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0),
+        shift_id: shift.id
       }, { onConflict: 'shift_id' }),
       ...sims.map((sim, i) =>
         supabase.from('sim_numbers').upsert({ shift_id: shift.id, slot_number: i + 1, sim_number: sim }, { onConflict: 'shift_id,slot_number' })
       ),
     ])
+    const firstErr = results.find(r => r?.error)?.error
+    if (firstErr) {
+      console.error('[saveNow]', firstErr)
+      pushNotification('⚠️ تعذر حفظ البيانات: ' + firstErr.message, 'warning', 'save_error')
+      return false
+    }
     setLastSaved(new Date())
     setTimeout(() => setLastSaved(null), 2000)
+    return true
   }
 
   async function closeShift() {
     if (!window.confirm('هل أنت متأكد من إغلاق الوردية؟')) return
-    await supabase.from('shifts').update({ status: 'closed', end_time: new Date().toISOString() }).eq('id', shift.id)
+    const saved = await saveNow()
+    if (!saved) {
+      alert('تعذر حفظ بيانات الوردية قبل الإغلاق. تأكد من الأرقام والإنترنت وجرّب تاني.')
+      return
+    }
+    const { error } = await supabase
+      .from('shifts')
+      .update({ status: 'closed', end_time: new Date().toISOString() })
+      .eq('id', shift.id)
+    if (error) {
+      alert('تعذر إغلاق الوردية: ' + error.message)
+      return
+    }
+    setShift(prev => (prev ? { ...prev, status: 'closed' } : null))
     await signOut()
   }
 
@@ -628,7 +693,8 @@ async function startShift() {
   }
 
   async function initiateCall() {
-    if (!transferAmount) { alert('اكتب المبلغ أول'); return }
+    const amountNum = Number(transferAmount)
+    if (!transferAmount || !(amountNum > 0)) { alert('اكتب مبلغاً أكبر من صفر'); return }
     if (!transferPhone) { alert('اكتب رقم المستلم'); return }
     const sim = sims[transferWallet]
     const network = getNetworkInfo(sim)
@@ -724,12 +790,12 @@ async function startShift() {
       wallets,
     })
     if (result) {
-      setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'completed', completed_at: new Date().toISOString() } : t))
+      setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'completed', completed_at: result.completed_at || new Date().toISOString() } : t))
       // Update wallet balance
       const currentClosing = wallets[transferWallet]?.closing !== '' && wallets[transferWallet]?.closing != null
         ? Number(wallets[transferWallet].closing)
         : Number(wallets[transferWallet]?.opening || 0)
-      const newClosing = currentClosing - result.amount
+      const newClosing = currentClosing - (Number(result.amount || 0) + Number(result.service_fee || 0))
       setWallets(prev => {
         const updated = [...prev]
         if (updated[transferWallet]) {
@@ -738,6 +804,8 @@ async function startShift() {
         return updated
       })
       pushNotification('✅ تم تأكيد التحويل يدوياً', 'success')
+    } else {
+      loadTransfers(transferWallet)
     }
     setPendingTransfer(null)
     localStorage.removeItem('pendingTransfer')
@@ -746,7 +814,11 @@ async function startShift() {
 
   // Cancel a pending transfer
   async function cancelTransfer(transferId) {
-    await supabase.from('transfers').update({ status: 'failed' }).eq('id', transferId)
+    const { error } = await supabase.from('transfers').update({ status: 'failed' }).eq('id', transferId)
+    if (error) {
+      alert('تعذر إلغاء التحويل: ' + error.message)
+      return
+    }
     setTransfers(prev => prev.map(t => t.id === transferId ? { ...t, status: 'failed' } : t))
     setPendingTransfer(null)
     localStorage.removeItem('pendingTransfer')
@@ -925,7 +997,7 @@ async function startShift() {
           {/* ٤. خانة المبلغ كبيرة */}
           <div>
             <label style={styles.transferLabel}>المبلغ</label>
-            <input style={styles.transferInputLarge} type="number" placeholder=""
+            <input style={styles.transferInputLarge} type="number" min="0" placeholder=""
               value={transferAmount} onChange={e => setTransferAmount(e.target.value)} />
           </div>
 
@@ -1103,7 +1175,11 @@ async function startShift() {
                             {t.status !== 'completed' && (
                               <button onClick={async () => {
                                 if (!window.confirm('حذف العملية؟')) return
-                                await supabase.from('transfers').delete().eq('id', t.id)
+                                const { error } = await supabase.from('transfers').delete().eq('id', t.id)
+                                if (error) {
+                                  alert('تعذر حذف العملية: ' + error.message)
+                                  return
+                                }
                                 setTransfers(transfers.filter(x => x.id !== t.id))
                               }} style={styles.deleteTransferBtn} aria-label="حذف"><TrashIcon /></button>
                             )}
@@ -1197,7 +1273,7 @@ async function startShift() {
                         {field === 'opening' ? 'البداية' : field === 'additions' ? 'إضافة' : field === 'collections' ? 'تحصيل' : 'النهاية'}
                       </label>
                       {/* ٦. input 3D */}
-                      <input style={styles.input3d} type="number" value={machine[field]}
+                      <input style={styles.input3d} type="number" min="0" value={machine[field]}
                         onChange={e => updateFawry(i, field, e.target.value)} />
                     </div>
                   ))}
@@ -1214,11 +1290,11 @@ async function startShift() {
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>البداية</label>
-                  <input style={styles.input3d} type="number" value={drawerOpening} onChange={e => setDrawerOpening(e.target.value)} />
+                  <input style={styles.input3d} type="number" min="0" value={drawerOpening} onChange={e => setDrawerOpening(e.target.value)} />
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
-                  <input style={styles.input3d} type="number" value={drawerClosing} onChange={e => setDrawerClosing(e.target.value)} />
+                  <input style={styles.input3d} type="number" min="0" value={drawerClosing} onChange={e => setDrawerClosing(e.target.value)} />
                 </div>
               </div>
             </div>
@@ -1231,7 +1307,7 @@ async function startShift() {
                   <option value="in">داخل الدرج</option>
                   <option value="out">خارج الدرج</option>
                 </select>
-                <input style={{ ...styles.input3d, flex: 1 }} type="number" placeholder="المبلغ"
+                <input style={{ ...styles.input3d, flex: 1 }} type="number" min="0" placeholder="المبلغ"
                   value={newMovement.amount} onChange={e => setNewMovement({ ...newMovement, amount: e.target.value })} />
               </div>
               <input style={{ ...styles.input3d, marginTop: '10px' }} placeholder="الوصف"
@@ -1249,7 +1325,7 @@ async function startShift() {
                         <option value="in">داخل الدرج</option>
                         <option value="out">خارج الدرج</option>
                       </select>
-                      <input style={{ ...styles.input3d, flex: 1 }} type="number" value={editingMovement.amount}
+                      <input style={{ ...styles.input3d, flex: 1 }} type="number" min="0" value={editingMovement.amount}
                         onChange={e => setEditingMovement({ ...editingMovement, amount: e.target.value })} />
                     </div>
                     <input style={{ ...styles.input3d, marginTop: '10px' }} value={editingMovement.description}
@@ -1300,7 +1376,7 @@ async function startShift() {
                   <div style={styles.row}>
                     <div style={styles.fieldGroup}>
                       <label style={styles.label}>البداية</label>
-                      <input style={styles.input3d} type="number" value={wallet.opening}
+                      <input style={styles.input3d} type="number" min="0" value={wallet.opening}
                         onChange={e => updateWallet(i, 'opening', e.target.value)} />
                     </div>
                     <div style={styles.fieldGroup}>
@@ -1334,7 +1410,7 @@ async function startShift() {
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>البداية</label>
-                  <input style={styles.input3d} type="number" value={instagram.opening}
+                  <input style={styles.input3d} type="number" min="0" value={instagram.opening}
                     onChange={e => setInstagram({ ...instagram, opening: e.target.value })} />
                 </div>
                 <div style={styles.fieldGroup}>
@@ -1397,7 +1473,7 @@ async function startShift() {
               <div style={styles.row}>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>المبلغ</label>
-                  <input style={styles.input3d} type="number" placeholder=""
+                  <input style={styles.input3d} type="number" min="0" placeholder=""
                     value={newInstapay.amount} onChange={e => setNewInstapay({ ...newInstapay, amount: e.target.value })} />
                 </div>
                 <div style={{ flex: 2 }}>
@@ -1425,6 +1501,7 @@ async function startShift() {
                       <label style={{ fontSize: '13px', color: '#666' }}>قيمة العمولة (جنيه):</label>
                       <input
                         type="number"
+                        min="0"
                         style={{ ...styles.input3d, width: '80px', minHeight: '34px', padding: '4px 8px', margin: 0 }}
                         value={instapayCommission}
                         onChange={e => setInstapayCommission(e.target.value)}
@@ -1481,7 +1558,7 @@ async function startShift() {
                     <div style={styles.row}>
                       <div style={styles.fieldGroup}>
                         <label style={styles.label}>المبلغ</label>
-                        <input style={styles.input3d} type="number" value={editingInstapay.amount}
+                        <input style={styles.input3d} type="number" min="0" value={editingInstapay.amount}
                           onChange={e => setEditingInstapay({ ...editingInstapay, amount: e.target.value })} />
                       </div>
                       <div style={{ flex: 2 }}>
@@ -1499,7 +1576,7 @@ async function startShift() {
                       {editingInstapay.type !== 'out' && (
                         <div style={{ flex: 1 }}>
                           <label style={styles.label}>العمولة</label>
-                          <input style={styles.input3d} type="number" value={editingInstapay.commission || 0}
+                          <input style={styles.input3d} type="number" min="0" value={editingInstapay.commission || 0}
                             onChange={e => setEditingInstapay({ ...editingInstapay, commission: e.target.value })} />
                         </div>
                       )}
@@ -1569,7 +1646,11 @@ async function startShift() {
                             supabase.from('sim_numbers').upsert(
                               { shift_id: shift.id, slot_number: i + 1, sim_number: normalized },
                               { onConflict: 'shift_id,slot_number' }
-                            )
+                            ).then(({ error }) => {
+                              if (error) {
+                                pushNotification('⚠️ تعذر حفظ رقم الشريحة: ' + error.message, 'warning', 'sim_error')
+                              }
+                            })
                             const u = [...sims]; u[i] = normalized; setSims(u)
                           }
                         }}

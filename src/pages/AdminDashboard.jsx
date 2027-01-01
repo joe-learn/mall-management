@@ -68,7 +68,7 @@ export default function AdminDashboard() {
     setSelectedShift(shift.id)
     setDetailsTab('fawry')
 
-    const [fawryData, drawerData, walletsData, movementsData, instaData, transfersData, instapayData] = await Promise.all([
+    const [fawryData, drawerData, walletsData, movementsData, instaData, transfersData, instapayData, summaryData] = await Promise.all([
       supabase.from('fawry').select('*').eq('shift_id', shift.id),
       supabase.from('drawer').select('*').eq('shift_id', shift.id).maybeSingle(),
       supabase.from('wallets').select('*').eq('shift_id', shift.id),
@@ -76,6 +76,7 @@ export default function AdminDashboard() {
       supabase.from('instagram').select('*').eq('shift_id', shift.id).maybeSingle(),
       supabase.from('transfers').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
       supabase.from('instapay_transactions').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
+      supabase.from('shift_profit_summary').select('net_profit').eq('shift_id', shift.id).maybeSingle(),
     ])
 
     // حساب الربح
@@ -99,7 +100,7 @@ export default function AdminDashboard() {
       if (m.type === 'out') totalOut += Number(m.amount || 0)
     })
 
-    setProfit(totalOut - totalIn)
+    setProfit(summaryData.data?.net_profit != null ? Number(summaryData.data.net_profit) : (totalOut - totalIn))
     setShiftDetails({
       shift,
       fawry: (fawryData.data || []).sort((a, b) => {
@@ -137,9 +138,13 @@ export default function AdminDashboard() {
   }
 
   async function saveEditEmployee() {
-    await supabase.from('users')
+    const { error } = await supabase.from('users')
       .update({ name: editingEmployee.name, role: editingEmployee.role, branch_id: editingEmployee.branch_id })
       .eq('id', editingEmployee.id)
+    if (error) {
+      alert('حصل خطأ: ' + error.message)
+      return
+    }
     setEditingEmployee(null)
     fetchEmployees()
   }
@@ -580,9 +585,13 @@ export default function AdminDashboard() {
                         onClick={async (e) => {
                           e.stopPropagation()
                           if (!window.confirm(`هل تريد إغلاق وردية ${s.users?.name}؟`)) return
-                          await supabase.from('shifts')
+                          const { error } = await supabase.from('shifts')
                             .update({ status: 'closed', end_time: new Date().toISOString() })
                             .eq('id', s.id)
+                          if (error) {
+                            alert('تعذر إغلاق الوردية: ' + error.message)
+                            return
+                          }
                           fetchShifts(selectedBranch)
                         }}>
                         إغلاق الوردية

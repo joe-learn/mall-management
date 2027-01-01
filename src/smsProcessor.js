@@ -146,10 +146,11 @@ function classifySms(body) {
 }
 
 // --- Write audit log entry ---
-async function logEvent({ eventType, smsId = null, transferId = null, simNumber = null, description = '', metadata = null }) {
+async function logEvent({ eventType, shiftId = null, smsId = null, transferId = null, simNumber = null, description = '', metadata = null }) {
   try {
     await supabase.from('system_logs').insert({
       event_type: eventType,
+      shift_id: shiftId,
       sms_id: smsId,
       transfer_id: transferId,
       sim_number: simNumber,
@@ -292,6 +293,21 @@ export async function processSms(sms, context) {
   processSms._recentCache.add(cacheKey)
   setTimeout(() => processSms._recentCache?.delete(cacheKey), 60000) // clear after 60s
 
+  // DB-backed 60s deduplication (guards against app restarts / queue drains)
+  const sixtySecondsAgo = new Date(Date.now() - 60000).toISOString()
+  const { data: recentDup } = await supabase
+    .from('sms_transactions')
+    .select('id')
+    .eq('shift_id', shiftId)
+    .eq('body', body)
+    .gte('created_at', sixtySecondsAgo)
+    .limit(1)
+    .maybeSingle()
+  if (recentDup) {
+    console.log('[smsProcessor] Duplicate SMS detected in DB, skipping.')
+    return null
+  }
+
   const simNumber = sms.simNumber || sims?.[walletSlot] || ''
   const category = classifySms(body)
   const amount = extractAmount(body)
@@ -321,13 +337,14 @@ export async function processSms(sms, context) {
 
   if (smsError) {
     console.error('[smsProcessor] Failed to save SMS:', smsError)
-    await logEvent({ eventType: 'error', simNumber, description: `Failed to save SMS: ${smsError.message}` })
+    await logEvent({ eventType: 'error', shiftId, simNumber, description: `Failed to save SMS: ${smsError.message}` })
     return null
   }
 
   // 2. Log SMS received
   await logEvent({
     eventType: 'sms_received',
+    shiftId,
     smsId: smsRecord.id,
     simNumber,
     description: `SMS received from ${sender}`,
@@ -337,6 +354,7 @@ export async function processSms(sms, context) {
   // 3. Log classification
   await logEvent({
     eventType: 'sms_classified',
+    shiftId,
     smsId: smsRecord.id,
     simNumber,
     description: `Classified as: ${category}`,
@@ -361,25 +379,30 @@ export async function processSms(sms, context) {
       if (matchResult.match === 'single') {
         const transfer = matchResult.transfer
 
-        // Update transfer to completed
-        await supabase
-          .from('transfers')
-          .update({
-            status: 'completed',
-            sms_id: smsRecord.id,
-            service_fee: serviceFee,
-            completed_at: new Date().toISOString(),
-          })
-          .eq('id', transfer.id)
+        // Atomically confirm transfer & link SMS (prevents double confirmation race)
+        const { data: confirmed, error: confirmErr } = await supabase.rpc('confirm_transfer', {
+          p_transfer_id: transfer.id,
+          p_sms_id: smsRecord.id,
+          p_service_fee: serviceFee,
+        })
 
-        // Link SMS to transfer
-        await supabase
-          .from('sms_transactions')
-          .update({ matched_transfer_id: transfer.id })
-          .eq('id', smsRecord.id)
+        if (confirmErr || !confirmed?.id) {
+          if (confirmErr) {
+            console.error('[smsProcessor] Failed to confirm transfer:', confirmErr)
+            await logEvent({
+              eventType: 'error',
+              shiftId,
+              smsId: smsRecord.id,
+              transferId: transfer.id,
+              simNumber,
+              description: `Failed to confirm transfer: ${confirmErr.message}`,
+            })
+          }
+          break
+        }
 
         // Update wallet balance
-        const walletIdx = transfer.wallet_index
+        const walletIdx = confirmed.wallet_index
         if (context.wallets && walletIdx != null && walletIdx < context.wallets.length) {
           const currentClosing = context.wallets[walletIdx]?.closing !== '' && context.wallets[walletIdx]?.closing != null 
             ? Number(context.wallets[walletIdx].closing) 
@@ -394,7 +417,7 @@ export async function processSms(sms, context) {
             balanceBefore: currentClosing,
             balanceAfter: newClosing,
             smsId: smsRecord.id,
-            transferId: transfer.id,
+            transferId: confirmed.id,
           })
 
           // Notify UI to update wallet
@@ -403,14 +426,15 @@ export async function processSms(sms, context) {
 
         await logEvent({
           eventType: 'transfer_matched',
+          shiftId,
           smsId: smsRecord.id,
-          transferId: transfer.id,
+          transferId: confirmed.id,
           simNumber,
-          description: `Transfer ${transfer.id} confirmed — ${amount} EGP (Fee: ${serviceFee} EGP)`,
+          description: `Transfer ${confirmed.id} confirmed — ${amount} EGP (Fee: ${serviceFee} EGP)`,
         })
 
         // Notify UI to refresh transfers
-        context.onTransferUpdated?.(transfer.id, 'completed', walletIdx, false, amount)
+        context.onTransferUpdated?.(confirmed.id, 'completed', walletIdx, false, amount)
       } else if (matchResult.match === 'ambiguous') {
         // Mark all ambiguous transfers
         for (const t of matchResult.transfers) {
@@ -422,6 +446,7 @@ export async function processSms(sms, context) {
 
         await logEvent({
           eventType: 'transfer_ambiguous',
+          shiftId,
           smsId: smsRecord.id,
           simNumber,
           description: `${matchResult.transfers.length} pending transfers match — manual review required`,
@@ -434,6 +459,7 @@ export async function processSms(sms, context) {
         // No match — orphaned SMS
         await logEvent({
           eventType: 'orphan_sms',
+          shiftId,
           smsId: smsRecord.id,
           simNumber,
           description: `No pending transfer found for ${amount} EGP — SMS logged but no transaction created`,
@@ -452,6 +478,7 @@ export async function processSms(sms, context) {
         console.warn(`[smsProcessor] BLOCKED: Untrusted sender "${sender}" sent receive-format SMS for ${amount} EGP`)
         await logEvent({
           eventType: 'fraud_attempt',
+          shiftId,
           smsId: smsRecord.id,
           simNumber,
           description: `BLOCKED: Untrusted sender "${sender}" sent receive-format SMS for ${amount} EGP`,
@@ -484,6 +511,7 @@ export async function processSms(sms, context) {
           amount: amount,
           network: network || 'Vodafone Cash',
           status: 'completed',
+          is_receive: true,
           sms_id: smsRecord.id,
           completed_at: new Date().toISOString()
         })
@@ -492,15 +520,19 @@ export async function processSms(sms, context) {
 
       if (txError) {
         console.error('[smsProcessor] Failed to save received transfer:', txError)
-        await logEvent({ eventType: 'error', simNumber, description: `Failed to save received transfer: ${txError.message}` })
+        await logEvent({ eventType: 'error', shiftId, simNumber, description: `Failed to save received transfer: ${txError.message}` })
         break
       }
 
       // Link SMS to transfer
-      await supabase
+      const { error: linkErr } = await supabase
         .from('sms_transactions')
-        .update({ matched_transfer_id: newTransfer.id })
+        .update({ matched_transfer_id: newTransfer.id, processed: true })
         .eq('id', smsRecord.id)
+      if (linkErr) {
+        console.error('[smsProcessor] Failed to link SMS to received transfer:', linkErr)
+        await logEvent({ eventType: 'error', shiftId, smsId: smsRecord.id, transferId: newTransfer.id, simNumber, description: `Failed to link SMS: ${linkErr.message}` })
+      }
 
       // Update wallet balance (Add amount for received)
       const walletIdx = walletSlot ?? 0
@@ -527,6 +559,7 @@ export async function processSms(sms, context) {
 
       await logEvent({
         eventType: 'transfer_received_logged',
+        shiftId,
         smsId: smsRecord.id,
         transferId: newTransfer.id,
         simNumber,
@@ -564,6 +597,7 @@ export async function processSms(sms, context) {
 
       await logEvent({
         eventType: 'balance_updated',
+        shiftId,
         smsId: smsRecord.id,
         simNumber,
         description: `Wallet balance SET to ${amount} EGP (from balance SMS)`,
@@ -575,6 +609,7 @@ export async function processSms(sms, context) {
       // Log only — do NOT update wallet balance
       await logEvent({
         eventType: 'cashback_logged',
+        shiftId,
         smsId: smsRecord.id,
         simNumber,
         description: `Cashback ${amount || 0} EGP — logged, no balance change`,
@@ -585,6 +620,7 @@ export async function processSms(sms, context) {
     default: {
       await logEvent({
         eventType: 'sms_classified',
+        shiftId,
         smsId: smsRecord.id,
         simNumber,
         description: `Unknown SMS category — logged for review`,
@@ -603,37 +639,29 @@ export async function processSms(sms, context) {
 
 // --- Manually confirm a transfer (for ambiguous or unmatched cases) ---
 export async function manualConfirmTransfer({ transferId, shiftId, simNumber, walletIndex, wallets }) {
-  const { data: transfer } = await supabase
-    .from('transfers')
-    .select('*')
-    .eq('id', transferId)
-    .single()
+  const { data: transfer, error } = await supabase.rpc('confirm_transfer', {
+    p_transfer_id: transferId,
+  })
 
-  if (!transfer) return null
-
-  // Update transfer status
-  await supabase
-    .from('transfers')
-    .update({
-      status: 'completed',
-      completed_at: new Date().toISOString(),
-    })
-    .eq('id', transferId)
+  if (error || !transfer?.id) {
+    if (error) console.error('[smsProcessor] Manual confirm failed:', error)
+    return null
+  }
 
   // Update wallet balance
   if (wallets && walletIndex != null && walletIndex < wallets.length) {
     const currentClosing = wallets[walletIndex]?.closing !== '' && wallets[walletIndex]?.closing != null 
       ? Number(wallets[walletIndex].closing) 
       : Number(wallets[walletIndex]?.opening || 0)
-    const serviceFee = transfer.service_fee || 0
-    const delta = -(transfer.amount + serviceFee) // outgoing transfer
+    const serviceFee = Number(transfer.service_fee || 0)
+    const delta = -(Number(transfer.amount || 0) + serviceFee) // outgoing transfer
     const newClosing = currentClosing + delta
 
     await logBalanceChange({
       shiftId,
       simNumber,
       changeType: 'transfer_sent',
-      amount: transfer.amount + serviceFee,
+      amount: Number(transfer.amount || 0) + serviceFee,
       balanceBefore: currentClosing,
       balanceAfter: newClosing,
       transferId,
@@ -642,6 +670,7 @@ export async function manualConfirmTransfer({ transferId, shiftId, simNumber, wa
 
   await logEvent({
     eventType: 'transfer_matched',
+    shiftId,
     transferId,
     simNumber,
     description: `Transfer manually confirmed — ${transfer.amount} EGP (Fee: ${transfer.service_fee || 0} EGP)`,

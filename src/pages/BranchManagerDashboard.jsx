@@ -45,7 +45,7 @@ export default function BranchManagerDashboard() {
     setSelectedShift(shift.id)
     setDetailsTab('fawry')
 
-    const [fawryData, drawerData, walletsData, movementsData, instaData, transfersData, instapayData] = await Promise.all([
+    const [fawryData, drawerData, walletsData, movementsData, instaData, transfersData, instapayData, summaryData] = await Promise.all([
       supabase.from('fawry').select('*').eq('shift_id', shift.id),
       supabase.from('drawer').select('*').eq('shift_id', shift.id).maybeSingle(),
       supabase.from('wallets').select('*').eq('shift_id', shift.id),
@@ -53,6 +53,7 @@ export default function BranchManagerDashboard() {
       supabase.from('instagram').select('*').eq('shift_id', shift.id).maybeSingle(),
       supabase.from('transfers').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
       supabase.from('instapay_transactions').select('*').eq('shift_id', shift.id).order('created_at', { ascending: false }),
+      supabase.from('shift_profit_summary').select('net_profit').eq('shift_id', shift.id).maybeSingle(),
     ])
 
     let totalIn = 0, totalOut = 0
@@ -73,7 +74,7 @@ export default function BranchManagerDashboard() {
       if (m.type === 'out') totalOut += Number(m.amount || 0)
     })
 
-    setProfit(totalOut - totalIn)
+    setProfit(summaryData.data?.net_profit != null ? Number(summaryData.data.net_profit) : (totalOut - totalIn))
     setShiftDetails({
       shift,
       fawry: (fawryData.data || []).sort((a, b) => {
@@ -319,7 +320,11 @@ export default function BranchManagerDashboard() {
                 onClick={async (e) => {
                   e.stopPropagation()
                   if (!window.confirm(`إغلاق وردية ${s.users?.name}؟`)) return
-                  await supabase.from('shifts').update({ status: 'closed', end_time: new Date().toISOString() }).eq('id', s.id)
+                  const { error } = await supabase.from('shifts').update({ status: 'closed', end_time: new Date().toISOString() }).eq('id', s.id)
+                  if (error) {
+                    alert('تعذر إغلاق الوردية: ' + error.message)
+                    return
+                  }
                   fetchBranchShifts()
                 }}>
                 إغلاق الوردية
