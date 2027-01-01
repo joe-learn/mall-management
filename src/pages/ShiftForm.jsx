@@ -123,6 +123,7 @@ export default function ShiftForm() {
   const lastSavedSigRef = useRef('')
   const pendingBalanceCheckRef = useRef(null)
   const saveTimerRef = useRef(null)
+  const notifTimersRef = useRef(new Map())
   const transferUiRef = useRef({ transferWallet, cashCommission, commissionRate })
 
   useEffect(() => {
@@ -134,18 +135,29 @@ export default function ShiftForm() {
   }, [transferWallet, cashCommission, commissionRate])
 
   useEffect(() => {
+    const timers = notifTimersRef.current
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+      timers.forEach(t => clearTimeout(t))
+      timers.clear()
     }
   }, [])
 
   // --- SMS notification helper ---
   const dismissNotification = useCallback((tag) => {
+    const existing = notifTimersRef.current.get(tag)
+    if (existing) {
+      clearTimeout(existing)
+      notifTimersRef.current.delete(tag)
+    }
     setNotifications(prev => prev.filter(n => n.id !== tag))
   }, [])
 
   const pushNotification = useCallback((message, type = 'info', tag = null) => {
     const id = tag || (Date.now() + Math.random())
+    const existing = notifTimersRef.current.get(id)
+    if (existing) clearTimeout(existing)
+
     setNotifications(prev => {
       // If tag provided, replace existing notification with same tag
       if (tag) {
@@ -154,14 +166,13 @@ export default function ShiftForm() {
       return [...prev, { id, message, type }]
     })
 
-    // Fraud alerts ('danger') stay sticky until manually dismissed
-    if (type !== 'danger') {
-      const ttl = type === 'warning' ? 6000 : 4000
-      setTimeout(() => {
-        dismissNotification(id)
-      }, ttl)
-    }
-  }, [dismissNotification])
+    const ttl = type === 'danger' ? 6000 : type === 'warning' ? 4500 : 3000
+    const timer = setTimeout(() => {
+      notifTimersRef.current.delete(id)
+      setNotifications(prev => prev.filter(n => n.id !== id))
+    }, ttl)
+    notifTimersRef.current.set(id, timer)
+  }, [])
 
   const updateWallet = useCallback((i, field, value) => {
     setWallets(prev => prev.map((w, idx) => (idx === i ? { ...w, [field]: value } : w)))
@@ -965,7 +976,7 @@ export default function ShiftForm() {
               border: `2px solid ${palette.border}`,
             }}>
               <span style={{ flex: 1, textAlign: 'right' }}>{n.message}</span>
-              <button onClick={() => setNotifications(prev => prev.filter(x => x.id !== n.id))}
+              <button onClick={() => dismissNotification(n.id)}
                 style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', fontWeight: 'bold', paddingRight: '15px' }}>
                 ✕
               </button>
