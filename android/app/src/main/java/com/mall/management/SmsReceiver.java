@@ -91,7 +91,7 @@ public class SmsReceiver extends BroadcastReceiver {
      * Basic filter to check if SMS is from a known wallet provider.
      * Full classification happens in JavaScript.
      */
-    private boolean isWalletSms(String sender, String body) {
+    static boolean isWalletSms(String sender, String body) {
         String s = normalizeDigits(sender).toLowerCase();
         String b = body.toLowerCase();
         // NOTE: s.startsWith("0100") was removed — personal phone numbers must not
@@ -114,7 +114,7 @@ public class SmsReceiver extends BroadcastReceiver {
      * Detect suspected spoofed wallet SMS from personal numbers so JS can reject,
      * log fraud_attempt, and show a red warning banner to the employee.
      */
-    private boolean isSuspectedScamWalletSms(String lowerBody) {
+    static boolean isSuspectedScamWalletSms(String lowerBody) {
         boolean actionPhrase = lowerBody.contains("تم استلام") || lowerBody.contains("تم تحويل")
             || lowerBody.contains("تم اضافة") || lowerBody.contains("تم إضافة")
             || lowerBody.contains("تم ارسال") || lowerBody.contains("تم إرسال")
@@ -131,7 +131,7 @@ public class SmsReceiver extends BroadcastReceiver {
      * SECURITY: Strict exact-match allowlist of official carrier alphanumeric IDs.
      * Personal phone numbers and any sender containing digits or spoofing affixes are NOT trusted.
      */
-    private boolean isTrustedSender(String sender) {
+    static boolean isTrustedSender(String sender) {
         if (sender == null) return false;
         String s = normalizeDigits(sender).toLowerCase().trim().replaceAll("\\s+", " ");
         if (s.isEmpty() || s.matches(".*\\d.*")) return false;
@@ -164,7 +164,7 @@ public class SmsReceiver extends BroadcastReceiver {
     /**
      * Resolve which wallet slot (0-4) received the SMS using subscription ID.
      */
-    private int resolveWalletSlot(Context context, int subscriptionId) {
+    static int resolveWalletSlot(Context context, int subscriptionId) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
         if (subscriptionId >= 0) {

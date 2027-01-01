@@ -118,12 +118,14 @@ export default function ShiftForm() {
   const [instapayCommission, setInstapayCommission] = useState('5')
   const [sims, setSims] = useState(['', '', '', '', ''])
   const [lastSaved, setLastSaved] = useState(null)
+  const [smsPermissionDenied, setSmsPermissionDenied] = useState(false)
 
   const latestStateRef = useRef({ shift, fawry, drawerOpening, drawerClosing, wallets, instagram, instapayTransactions, sims })
   const lastSavedSigRef = useRef('')
   const pendingBalanceCheckRef = useRef(null)
   const saveTimerRef = useRef(null)
   const notifTimersRef = useRef(new Map())
+  const smsPollTimersRef = useRef([])
   const transferUiRef = useRef({ transferWallet, cashCommission, commissionRate })
 
   useEffect(() => {
@@ -136,10 +138,13 @@ export default function ShiftForm() {
 
   useEffect(() => {
     const timers = notifTimersRef.current
+    const pollTimers = smsPollTimersRef.current
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
       timers.forEach(t => clearTimeout(t))
       timers.clear()
+      pollTimers.forEach(t => clearTimeout(t))
+      pollTimers.length = 0
     }
   }, [])
 
@@ -345,7 +350,9 @@ export default function ShiftForm() {
   useEffect(() => {
     if (!window.Capacitor?.isNativePlatform()) return
 
-    Phone.requestSmsPermissions?.().catch(() => {})
+    Phone.requestSmsPermissions?.()
+      .then(() => setSmsPermissionDenied(false))
+      .catch(() => setSmsPermissionDenied(true))
 
     const listenerPromise = Phone.addListener?.('smsReceived', async (sms) => {
       await handleSmsReceived(sms)
@@ -911,6 +918,36 @@ export default function ShiftForm() {
     setTransferAmount('')
   }
 
+  function openSmsSettingsOrGuide() {
+    const guide = () => alert(
+      'افتح إعدادات الموبايل ← التطبيقات ← Mall Management ← الأذونات ← الرسائل القصيرة\n' +
+      'وفي أجهزة شاومي/ريدمي فعّل أيضاً: أذونات أخرى ← رسائل الخدمة'
+    )
+    const call = Phone.openAppSettings?.()
+    if (call && typeof call.catch === 'function') {
+      call.catch(guide)
+    } else {
+      guide()
+    }
+  }
+
+  function retrySmsPermission() {
+    const call = Phone.requestSmsPermissions?.()
+    if (!call || typeof call.then !== 'function') {
+      openSmsSettingsOrGuide()
+      return
+    }
+    call
+      .then(() => {
+        setSmsPermissionDenied(false)
+        pushNotification('✅ تم تفعيل إذن قراءة الرسائل', 'success')
+      })
+      .catch(() => {
+        setSmsPermissionDenied(true)
+        openSmsSettingsOrGuide()
+      })
+  }
+
   async function checkWalletBalance(walletIndex) {
     const sim = sims[walletIndex]
     if (!sim) {
@@ -918,17 +955,20 @@ export default function ShiftForm() {
       return
     }
     const ussdCode = '*9*13#'
-    pendingBalanceCheckRef.current = { walletIndex, at: Date.now(), ussdHandled: false }
+    const checkStartedAt = Date.now()
+    pendingBalanceCheckRef.current = { walletIndex, at: checkStartedAt, ussdHandled: false }
     window.pendingBalanceWalletIndex = walletIndex
 
     if (window.Capacitor?.isNativePlatform()) {
       try {
         pushNotification('جاري الاستعلام عن الرصيد...', 'info', `balance_${walletIndex}`)
-        const result = await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex })
+        const result = await Phone.sendUssd({ code: ussdCode, simSlot: walletIndex, silent: true })
 
+        let handledDirectly = false
         if (result && result.response) {
           const amount = extractBalanceAmount(result.response)
           if (amount !== null) {
+            handledDirectly = true
             const res = applyWalletBalance(walletIndex, { type: 'balance_set', amount })
             const wName = latestStateRef.current.wallets[walletIndex]?.wallet_name || 'المحفظة'
             pendingBalanceCheckRef.current = { walletIndex, at: Date.now(), ussdHandled: true }
@@ -939,6 +979,28 @@ export default function ShiftForm() {
               pushNotification(`💰 تم تحديث رصيد النهاية (${wName}): ${res.balanceAfter} جنيه`, 'info', `balance_${walletIndex}`)
             }
           }
+        }
+
+        if (!handledDirectly) {
+          smsPollTimersRef.current.forEach(t => clearTimeout(t))
+          smsPollTimersRef.current = []
+          const pollInbox = () => {
+            Phone.readRecentSms?.({ sinceMs: checkStartedAt - 5000 })
+              .then(async (res) => {
+                if (res?.granted === false) {
+                  setSmsPermissionDenied(true)
+                  return
+                }
+                const events = JSON.parse(res?.events || '[]')
+                for (const sms of events) {
+                  if (sms.shiftId && sms.shiftId !== shift?.id) continue
+                  await handleSmsReceived(sms)
+                }
+              })
+              .catch(() => {})
+          }
+          smsPollTimersRef.current.push(setTimeout(pollInbox, 4000))
+          smsPollTimersRef.current.push(setTimeout(pollInbox, 9000))
         }
       } catch (err) {
         alert('فشل الاستعلام: ' + (err.message || err))
@@ -1459,6 +1521,47 @@ export default function ShiftForm() {
         {activeSection === 'wallets' && (
           <div>
             <h3 style={styles.sectionTitle}>المحافظ</h3>
+            {smsPermissionDenied && (
+              <div style={{
+                backgroundColor: '#fff8e1',
+                border: '2px solid #ffc107',
+                borderRadius: '12px',
+                padding: '12px 14px',
+                marginBottom: '12px',
+                color: '#795548',
+                fontSize: '13px',
+                lineHeight: '1.6',
+              }}>
+                <p style={{ margin: '0 0 8px', fontWeight: 'bold', color: '#e65100' }}>
+                  ⚠️ إذن قراءة الرسائل القصيرة (SMS) غير مفعّل — لذلك لن يتم سحب الرصيد أو تأكيد التحويلات تلقائياً.
+                </p>
+                <p style={{ margin: '0 0 10px' }}>
+                  في أجهزة شاومي/ريدمي فعّل أيضاً: <strong>أذونات أخرى ← رسائل الخدمة</strong>.
+                </p>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={retrySmsPermission}
+                    style={{
+                      flex: 1, padding: '8px 10px', borderRadius: '8px', border: 'none',
+                      backgroundColor: '#f57c00', color: '#fff', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer',
+                    }}
+                  >
+                    تفعيل الإذن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openSmsSettingsOrGuide}
+                    style={{
+                      flex: 1, padding: '8px 10px', borderRadius: '8px', border: '1px solid #f57c00',
+                      backgroundColor: '#fff', color: '#e65100', fontWeight: 'bold', fontSize: '13px', cursor: 'pointer',
+                    }}
+                  >
+                    فتح الإعدادات
+                  </button>
+                </div>
+              </div>
+            )}
             {wallets.map((wallet, i) => {
               const sim = sims[i]
               const network = getNetworkInfo(sim)
