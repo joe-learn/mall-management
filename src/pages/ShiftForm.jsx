@@ -13,7 +13,8 @@ import weLogo from '../assets/wecash.png'
 import { useBackHandler, useBeforeSignOut } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
 import ToastStack from '../components/ToastStack'
-import { PhoneIcon, WalletIcon, ArrowUpIcon, ArrowDownIcon, TrashIcon, CheckCircleIcon } from '../components/Icons'
+import { PhoneIcon, WalletIcon, ArrowUpIcon, ArrowDownIcon, TrashIcon, CheckCircleIcon, GreetingIcon } from '../components/Icons'
+import { getTimeGreeting } from '../utils/greeting'
 
 const Phone = registerPlugin('Phone')
 
@@ -1317,6 +1318,8 @@ export default function ShiftForm() {
     )
   }
 
+  const timeGreeting = getTimeGreeting(currentTime)
+
   if (loading) return <div style={styles.center}>جاري التحميل...</div>
 
   if (!shift) return (
@@ -1325,11 +1328,22 @@ export default function ShiftForm() {
       <div style={styles.header}>
         <button onClick={handleSignOut} style={styles.logoutBtn}>خروج</button>
         <div style={{ textAlign: 'right' }}>
+          <span style={styles.headerGreeting}>
+            <GreetingIcon period={timeGreeting.period} style={{ width: 14, height: 14, color: '#fbbf24' }} />
+            {timeGreeting.greeting}
+          </span>
           <p style={styles.headerName}>{profile?.name}</p>
           <p style={styles.headerBranch}>{profile?.branches?.name}</p>
         </div>
       </div>
       <div style={styles.startContainer}>
+        <div style={styles.welcomeBox}>
+          <div style={styles.welcomePill}>
+            <GreetingIcon period={timeGreeting.period} style={{ width: 16, height: 16, color: '#f59e0b' }} />
+            <span>{timeGreeting.greeting}{profile?.name ? `، ${profile.name}` : ''}</span>
+          </div>
+          <p style={styles.welcomeWish}>{timeGreeting.wish}</p>
+        </div>
         <p style={styles.startDate}>{currentTime.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
         <p style={styles.startTime}>{currentTime.toLocaleTimeString('ar-EG-u-nu-latn')}</p>
         {todayShiftCount > 0 && (
@@ -1762,6 +1776,10 @@ export default function ShiftForm() {
       <div style={styles.header}>
         <button onClick={handleSignOut} style={styles.logoutBtn}>خروج</button>
         <div style={{ textAlign: 'right' }}>
+          <span style={styles.headerGreeting}>
+            <GreetingIcon period={timeGreeting.period} style={{ width: 14, height: 14, color: '#fbbf24' }} />
+            {timeGreeting.greeting}
+          </span>
           <p style={styles.headerName}>{profile?.name}</p>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
             {lastSaved && (
@@ -2493,7 +2511,41 @@ const styles = {
     alignItems: 'center',
     boxShadow: 'var(--shadow-md)',
   },
+  headerGreeting: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    fontSize: '12px',
+    fontWeight: '600',
+    color: '#e0e7ff',
+    marginBottom: '2px',
+  },
   headerName: { fontWeight: '700', fontSize: '17px', margin: 0, lineHeight: 1.3 },
+  welcomeBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '6px',
+    textAlign: 'center',
+  },
+  welcomePill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '7px',
+    padding: '7px 16px',
+    borderRadius: '999px',
+    backgroundColor: '#eef2ff',
+    border: '1px solid #c7d2fe',
+    color: '#312e81',
+    fontSize: '15px',
+    fontWeight: '700',
+  },
+  welcomeWish: {
+    margin: 0,
+    fontSize: '13.5px',
+    fontWeight: '500',
+    color: 'var(--slate-500)',
+  },
   headerBranch: { fontSize: '12.5px', color: 'var(--slate-300)', margin: '2px 0 0 0', fontWeight: '500' },
   savedPill: {
     display: 'inline-flex',

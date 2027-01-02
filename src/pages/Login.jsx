@@ -13,13 +13,6 @@ const safeGet = (store, key) => { try { return store.getItem(key) } catch { retu
 const safeSet = (store, key, v) => { try { store.setItem(key, v) } catch { /* ignore */ } }
 const safeDel = (store, key) => { try { store.removeItem(key) } catch { /* ignore */ } }
 
-function getGreeting() {
-  const hour = new Date().getHours()
-  if (hour >= 5 && hour < 12) return 'صباح الخير'
-  if (hour >= 12 && hour < 17) return 'يومك سعيد'
-  return 'مساء الخير'
-}
-
 function useOnline() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine !== false)
   useEffect(() => {
@@ -45,7 +38,6 @@ export default function Login() {
     if (v) safeDel(sessionStorage, IDLE_KEY)
     return !!v
   })
-  const [greeting] = useState(getGreeting)
   const [focusedField, setFocusedField] = useState(null)
   const online = useOnline()
   const { signIn } = useAuth()
@@ -96,12 +88,7 @@ export default function Login() {
 
       <div className={'auth-card' + (loading ? ' auth-card--busy' : '')}>
         <header className="auth-brand">
-          <div className="auth-greeting">
-            <span className="auth-greeting-dot" aria-hidden="true" />
-            <span>{greeting}</span>
-          </div>
           <div className="auth-logo-wrap">
-            <span className="auth-logo-ring" aria-hidden="true" />
             <img className="auth-logo" src={kashefLogo} alt="كاشف باي" />
           </div>
           <h1 className="auth-title">كاشف باي</h1>

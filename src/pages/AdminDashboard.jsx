@@ -3,7 +3,8 @@ import { supabase } from '../supabase'
 import { manageStaff } from '../staffApi'
 import { useBackHandler } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
-import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
+import { ArrowUpIcon, ArrowDownIcon, GreetingIcon } from '../components/Icons'
+import { getTimeGreeting } from '../utils/greeting'
 import { useAuth } from '../context/AuthContext'
 import { buildShiftsCsv, downloadCsv } from '../utils/exportCsv'
 import NumericInput from '../components/NumericInput'
@@ -19,7 +20,8 @@ const C = {
 }
 
 export default function AdminDashboard() {
-  const { signOut } = useAuth()
+  const { profile, signOut } = useAuth()
+  const [timeGreeting] = useState(() => getTimeGreeting())
   const [branches, setBranches] = useState([])
   const [selectedBranch, setSelectedBranch] = useState(null)
   const [shifts, setShifts] = useState([])
@@ -700,7 +702,13 @@ export default function AdminDashboard() {
       </style>
       <div style={styles.header}>
         <button onClick={signOut} style={styles.logoutBtn}>خروج</button>
-        <p style={styles.headerTitle}>لوحة الأدمن</p>
+        <div style={{ textAlign: 'right' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12.5px', fontWeight: '600', color: '#e0e7ff', marginBottom: '2px' }}>
+            <GreetingIcon period={timeGreeting.period} style={{ width: 14, height: 14, color: '#fbbf24' }} />
+            {timeGreeting.greeting}{profile?.name ? `، ${profile.name}` : ''}
+          </span>
+          <p style={{ ...styles.headerTitle, fontSize: '17px', margin: 0 }}>لوحة تحكم الأدمن</p>
+        </div>
       </div>
 
       <div className="app-tabs" style={styles.tabs}>

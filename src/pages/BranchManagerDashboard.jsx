@@ -3,7 +3,8 @@ import { supabase } from '../supabase'
 import { useAuth } from '../context/AuthContext'
 import { useBackHandler } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
-import { ArrowUpIcon, ArrowDownIcon } from '../components/Icons'
+import { ArrowUpIcon, ArrowDownIcon, GreetingIcon } from '../components/Icons'
+import { getTimeGreeting } from '../utils/greeting'
 import { buildShiftsCsv, downloadCsv } from '../utils/exportCsv'
 import { roundMoney } from '../smsParser'
 
@@ -28,6 +29,7 @@ export default function BranchManagerDashboard() {
   const [statusFilter, setStatusFilter] = useState('')
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [timeGreeting] = useState(() => getTimeGreeting())
   const [report, setReport] = useState(null)
 
   // Phone Back / the floating back button closes the shift-details screen.
@@ -359,12 +361,48 @@ export default function BranchManagerDashboard() {
       <div style={styles.header}>
         <button onClick={signOut} style={styles.logoutBtn}>خروج</button>
         <div style={{ textAlign: 'right' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: '600', color: '#e0e7ff', marginBottom: '2px' }}>
+            <GreetingIcon period={timeGreeting.period} style={{ width: 14, height: 14, color: '#fbbf24' }} />
+            {timeGreeting.greeting}
+          </span>
           <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '18px', margin: 0 }}>{profile?.name}</p>
           <p style={{ color: '#fff', fontSize: '13px', opacity: 0.8, margin: 0 }}>مدير فرع — {profile?.branches?.name}</p>
         </div>
       </div>
 
       <div style={{ padding: '16px' }}>
+        <div style={{
+          ...styles.detailCard,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          padding: '12px 14px',
+          marginBottom: '14px',
+          background: 'linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%)',
+          border: '1px solid #c7d2fe',
+        }}>
+          <div style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '11px',
+            backgroundColor: '#fff',
+            border: '1px solid #e0e7ff',
+            display: 'grid',
+            placeItems: 'center',
+            color: '#f59e0b',
+            flex: 'none',
+          }}>
+            <GreetingIcon period={timeGreeting.period} style={{ width: 19, height: 19 }} />
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <p style={{ margin: 0, fontSize: '14.5px', fontWeight: '700', color: '#1e1b4b' }}>
+              {timeGreeting.greeting}{profile?.name ? `، ${profile.name}` : ''}
+            </p>
+            <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: 'var(--slate-500)', fontWeight: '500' }}>
+              {timeGreeting.wish}
+            </p>
+          </div>
+        </div>
         <h3 style={styles.sectionTitle}>ورديات فرعك</h3>
         <p style={{ color: '#888', fontSize: '14px', marginBottom: '12px' }}>{profile?.branches?.name}</p>
 
