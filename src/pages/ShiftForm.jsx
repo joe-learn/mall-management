@@ -12,6 +12,7 @@ import orangeLogo from '../assets/orangcash.png'
 import weLogo from '../assets/wecash.png'
 import { useBackHandler, useBeforeSignOut } from '../navigation/backStack'
 import StatusLabel from '../components/StatusLabel'
+import ToastStack from '../components/ToastStack'
 import { PhoneIcon, WalletIcon, ArrowUpIcon, ArrowDownIcon, TrashIcon, CheckCircleIcon } from '../components/Icons'
 
 const Phone = registerPlugin('Phone')
@@ -185,15 +186,16 @@ export default function ShiftForm() {
     const existing = notifTimersRef.current.get(id)
     if (existing) clearTimeout(existing)
 
+    const ttl = type === 'danger' ? 6000 : type === 'warning' ? 4500 : 3200
+    const entry = { id, key: `${id}_${Date.now()}_${Math.random()}`, message, type, ttl }
+
     setNotifications(prev => {
-      // If tag provided, replace existing notification with same tag
-      if (tag) {
-        return [...prev.filter(n => n.id !== tag), { id, message, type }]
-      }
-      return [...prev, { id, message, type }]
+      const next = tag
+        ? [...prev.filter(n => n.id !== tag), entry]
+        : [...prev, entry]
+      return next.slice(-3)
     })
 
-    const ttl = type === 'danger' ? 6000 : type === 'warning' ? 4500 : 3000
     const timer = setTimeout(() => {
       notifTimersRef.current.delete(id)
       setNotifications(prev => prev.filter(n => n.id !== id))
@@ -1249,38 +1251,6 @@ export default function ShiftForm() {
     return new Date(start.getTime() + 8 * 60 * 60 * 1000)
   }
 
-  const renderNotifications = (extraStyle = {}) => {
-    if (notifications.length === 0) return null
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px', ...extraStyle }}>
-        {notifications.map(n => {
-          const palette = n.type === 'danger'
-            ? { bg: '#ffebee', color: '#b71c1c', border: '#e53935' }
-            : n.type === 'success'
-              ? { bg: '#e8f5e9', color: '#2e7d32', border: '#66bb6a' }
-              : n.type === 'warning'
-                ? { bg: '#fff8e1', color: '#f57f17', border: '#ffc107' }
-                : { bg: '#e3f2fd', color: '#1565c0', border: '#42a5f5' }
-          return (
-            <div key={n.id} style={{
-              padding: '14px 18px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-              fontWeight: 'bold', fontSize: '15px',
-              backgroundColor: palette.bg,
-              color: palette.color,
-              border: `2px solid ${palette.border}`,
-            }}>
-              <span style={{ flex: 1, textAlign: 'right' }}>{n.message}</span>
-              <button onClick={() => dismissNotification(n.id)}
-                style={{ background: 'transparent', border: 'none', color: 'inherit', fontSize: '20px', cursor: 'pointer', fontWeight: 'bold', paddingRight: '15px' }}>
-                ✕
-              </button>
-            </div>
-          )
-        })}
-      </div>
-    )
-  }
-
   const renderSwapPanel = (slotIdx) => {
     if (!swapModal || swapModal.oldIndex !== slotIdx) return null
     const trayLabel = swapModal.physicalSlot === 0 ? 'SIM 1' : 'SIM 2'
@@ -1351,6 +1321,7 @@ export default function ShiftForm() {
 
   if (!shift) return (
     <div style={styles.container}>
+      <ToastStack notifications={notifications} onDismiss={dismissNotification} />
       <div style={styles.header}>
         <button onClick={handleSignOut} style={styles.logoutBtn}>خروج</button>
         <div style={{ textAlign: 'right' }}>
@@ -1389,6 +1360,7 @@ export default function ShiftForm() {
 
     return (
       <div style={styles.container}>
+        <ToastStack notifications={notifications} onDismiss={dismissNotification} />
         <div style={styles.header}>
           <button onClick={() => { setTransferWallet(null); setTransferAmount(''); setTransferPhone(''); setTransferCommission(''); setEditingTransferComm(null); setPendingTransfer(null) }} style={styles.logoutBtn}>رجوع</button>
           <p style={{ color: '#fff', fontWeight: 'bold', fontSize: '20px' }}>تحويل أموال</p>
@@ -1643,9 +1615,6 @@ export default function ShiftForm() {
             </>
           )}
 
-          {/* Persistent Notifications */}
-          {renderNotifications()}
-
           {/* العمليات السابقة (مجمعة حسب الشريحة) */}
           {transfers.length > 0 && (
             <div>
@@ -1678,8 +1647,8 @@ export default function ShiftForm() {
                     }
                     const isSent = t.is_receive !== true
                     const directionBadge = isSent
-                      ? { label: 'صادر', bg: '#ffebee', color: '#c62828', border: '#ef9a9a' }
-                      : { label: 'وارد', bg: '#e8f5e9', color: '#2e7d32', border: '#a5d6a7' }
+                      ? { label: 'صادر', bg: '#fff1f2', color: '#be123c', border: '#fecdd3' }
+                      : { label: 'وارد', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' }
                     const borderColor = statusColors[t.status] || C.blue
                     const isExpanded = expandedSmsId === t.id
                     return (
@@ -1789,11 +1758,19 @@ export default function ShiftForm() {
 
   return (
     <div style={styles.container}>
+      <ToastStack notifications={notifications} onDismiss={dismissNotification} />
       <div style={styles.header}>
         <button onClick={handleSignOut} style={styles.logoutBtn}>خروج</button>
         <div style={{ textAlign: 'right' }}>
           <p style={styles.headerName}>{profile?.name}</p>
-          <p style={styles.headerBranch}>{profile?.branches?.name}</p>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
+            {lastSaved && (
+              <span style={styles.savedPill}>
+                <CheckCircleIcon style={{ width: 13, height: 13 }} /> محفوظ
+              </span>
+            )}
+            <p style={{ ...styles.headerBranch, margin: 0 }}>{profile?.branches?.name}</p>
+          </div>
         </div>
       </div>
 
@@ -1820,7 +1797,6 @@ export default function ShiftForm() {
         </div>
       </div>
 
-      {lastSaved && <div style={styles.savedBanner}><CheckCircleIcon /> تم الحفظ تلقائياً</div>}
       {/* USSD enable banner hidden */}
 
       <div className="app-tabs" style={styles.tabs}>
@@ -1831,8 +1807,6 @@ export default function ShiftForm() {
           </button>
         ))}
       </div>
-
-      {renderNotifications({ padding: '10px 15px 0', marginBottom: 0 })}
 
       <div key={activeSection} style={styles.content}>
 
@@ -1996,7 +1970,7 @@ export default function ShiftForm() {
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '8px', flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <p style={styles.machineName}>{wallet.wallet_name}</p>
+                      <p style={{ ...styles.machineName, margin: 0 }}>{wallet.wallet_name}</p>
                       {physBadge && (
                         <span style={{
                           padding: '2px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: '700',
@@ -2023,7 +1997,7 @@ export default function ShiftForm() {
                     </div>
                     <div style={styles.fieldGroup}>
                       <label style={styles.label}>النهاية</label>
-                      <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
+                      <div style={{ ...styles.input3d, backgroundColor: '#ecfdf5', border: '1.5px solid #a7f3d0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '700', color: '#047857' }}>
                         {wallet.closing !== '' && wallet.closing != null ? wallet.closing : (wallet.opening || 0)}
                       </div>
                     </div>
@@ -2078,7 +2052,7 @@ export default function ShiftForm() {
                           onClick={() => handleTransfer(i)}>
                           <PhoneIcon /> تحويل
                         </button>
-                        <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#607d8b' }}
+                        <button style={{ ...styles.walletTransferBtn, marginTop: 0, flex: 1, backgroundColor: '#475569' }}
                           onClick={() => checkWalletBalance(i)}>
                           <WalletIcon /> استعلام الرصيد
                         </button>
@@ -2130,7 +2104,7 @@ export default function ShiftForm() {
                 </div>
                 <div style={styles.fieldGroup}>
                   <label style={styles.label}>النهاية</label>
-                  <div style={{ ...styles.input3d, backgroundColor: '#e8f5e9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: '#2e7d32', minHeight: '42px' }}>
+                  <div style={{ ...styles.input3d, backgroundColor: '#ecfdf5', border: '1.5px solid #a7f3d0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: '700', color: '#047857' }}>
                     {(Number(instagram.opening || 0) + instapayTransactions.reduce((sum, t) => sum + (t.type === 'out' ? -Number(t.amount || 0) : Number(t.amount || 0)), 0))}
                   </div>
                 </div>
@@ -2152,9 +2126,9 @@ export default function ShiftForm() {
                     fontWeight: 'bold',
                     fontSize: '15px',
                     cursor: 'pointer',
-                    backgroundColor: instapayType === 'in' ? C.green : '#e0e0e0',
-                    color: instapayType === 'in' ? '#000' : '#555',
-                    boxShadow: instapayType === 'in' ? '0 4px 10px rgba(76, 175, 80, 0.3)' : 'none',
+                    backgroundColor: instapayType === 'in' ? C.green : '#f1f5f9',
+                    color: instapayType === 'in' ? '#fff' : '#475569',
+                    boxShadow: instapayType === 'in' ? '0 4px 10px rgba(16, 185, 129, 0.28)' : 'none',
                     transition: 'all 0.2s'
                   }}
                   onClick={() => setInstapayType('in')}
@@ -2171,9 +2145,9 @@ export default function ShiftForm() {
                     fontWeight: 'bold',
                     fontSize: '15px',
                     cursor: 'pointer',
-                    backgroundColor: instapayType === 'out' ? C.red : '#e0e0e0',
-                    color: instapayType === 'out' ? '#fff' : '#555',
-                    boxShadow: instapayType === 'out' ? '0 4px 10px rgba(198, 40, 40, 0.3)' : 'none',
+                    backgroundColor: instapayType === 'out' ? C.red : '#f1f5f9',
+                    color: instapayType === 'out' ? '#fff' : '#475569',
+                    boxShadow: instapayType === 'out' ? '0 4px 10px rgba(244, 63, 94, 0.28)' : 'none',
                     transition: 'all 0.2s'
                   }}
                   onClick={() => {
@@ -2488,6 +2462,7 @@ export default function ShiftForm() {
 const C = {
   blue: 'var(--primary)',
   red: 'var(--danger)',
+  green: 'var(--success)',
   white: '#ffffff',
   bg: 'var(--slate-50)',
 }
@@ -2498,121 +2473,125 @@ const styles = {
     margin: '0 auto',
     paddingBottom: '110px',
     direction: 'rtl',
-    backgroundColor: 'var(--slate-50)',
+    backgroundColor: '#f1f5f9',
     minHeight: '100dvh',
-    boxShadow: '0 0 30px rgba(0, 0, 0, 0.05)',
+    boxShadow: '0 0 40px rgba(15, 23, 42, 0.06)',
   },
   center: {
     textAlign: 'center',
     marginTop: '80px',
-    fontSize: '20px',
+    fontSize: '18px',
     fontWeight: '700',
     color: 'var(--slate-500)',
   },
   header: {
-    background: 'linear-gradient(135deg, var(--slate-900) 0%, #1e1b4b 100%)',
+    background: 'linear-gradient(135deg, #0b1020 0%, #1e1b4b 100%)',
     color: C.white,
-    padding: 'max(18px, env(safe-area-inset-top)) 16px 18px 16px',
+    padding: 'max(16px, env(safe-area-inset-top)) 16px 16px 16px',
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
     boxShadow: 'var(--shadow-md)',
   },
-  headerName: { fontWeight: '800', fontSize: '18px', margin: 0 },
-  headerBranch: { fontSize: '13px', opacity: 0.8, margin: '2px 0 0 0', fontWeight: '500' },
+  headerName: { fontWeight: '700', fontSize: '17px', margin: 0, lineHeight: 1.3 },
+  headerBranch: { fontSize: '12.5px', color: 'var(--slate-300)', margin: '2px 0 0 0', fontWeight: '500' },
+  savedPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '2px 8px',
+    borderRadius: '999px',
+    fontSize: '11.5px',
+    fontWeight: '700',
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    color: '#6ee7b7',
+    border: '1px solid rgba(110, 231, 183, 0.3)',
+  },
   logoutBtn: {
     backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    border: '1px solid rgba(255, 255, 255, 0.2)',
+    border: '1px solid rgba(255, 255, 255, 0.18)',
     color: C.white,
     padding: '8px 16px',
-    borderRadius: '20px',
+    borderRadius: '999px',
     cursor: 'pointer',
-    minHeight: '44px',
-    fontSize: '14px',
+    minHeight: '40px',
+    fontSize: '13.5px',
     fontWeight: '600',
     transition: 'var(--transition)',
   },
   shiftInfoBar: {
-    backgroundColor: '#1e1b4b',
-    padding: '14px 16px',
+    backgroundColor: '#161a3d',
+    padding: '12px 16px',
     display: 'flex',
     justifyContent: 'space-around',
     alignItems: 'center',
     borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+    fontVariantNumeric: 'tabular-nums',
   },
   shiftInfoItem: { textAlign: 'center' },
-  shiftInfoLabel: { color: 'var(--slate-300)', fontSize: '12px', margin: 0, marginBottom: '4px', fontWeight: '600' },
-  shiftInfoValue: { color: C.white, fontSize: '15px', fontWeight: '800', margin: 0 },
-  savedBanner: {
-    backgroundColor: 'var(--success-light)',
-    textAlign: 'center',
-    padding: '10px',
-    fontSize: '14px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '8px',
-    color: 'var(--success-hover)',
-    fontWeight: '700',
-    borderBottom: '1.5px solid rgba(16, 185, 129, 0.2)',
-  },
+  shiftInfoLabel: { color: 'var(--slate-300)', fontSize: '11.5px', margin: 0, marginBottom: '3px', fontWeight: '600' },
+  shiftInfoValue: { color: C.white, fontSize: '14.5px', fontWeight: '700', margin: 0, fontVariantNumeric: 'tabular-nums' },
   tabs: {
     display: 'flex',
     overflowX: 'auto',
-    backgroundColor: '#fff',
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    backdropFilter: 'blur(12px)',
+    WebkitBackdropFilter: 'blur(12px)',
     borderBottom: '1px solid var(--slate-200)',
-    padding: '6px',
+    padding: '8px 10px',
     gap: '6px',
     position: 'sticky',
     top: 0,
     zIndex: 100,
-    boxShadow: '0 4px 6px -1px rgba(0,0,0,0.02)',
+    boxShadow: '0 4px 12px -4px rgba(15, 23, 42, 0.06)',
   },
   tab: {
     flex: 1,
-    padding: '12px 16px',
-    minHeight: '44px',
+    padding: '10px 14px',
+    minHeight: '42px',
     border: 'none',
-    backgroundColor: 'transparent',
+    backgroundColor: '#f1f5f9',
     cursor: 'pointer',
-    fontSize: '14px',
+    fontSize: '13.5px',
     whiteSpace: 'nowrap',
-    color: 'var(--slate-500)',
+    color: 'var(--slate-600)',
     fontWeight: '700',
-    borderRadius: 'var(--radius-md)',
+    borderRadius: '11px',
     transition: 'var(--transition)',
   },
   activeTab: {
     color: '#fff',
-    backgroundColor: 'var(--primary)',
-    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.15)',
+    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+    boxShadow: '0 4px 12px -2px rgba(79, 70, 229, 0.35)',
   },
-  content: { padding: '20px 16px', animation: 'fadeInUp 0.4s ease-out' },
-  sectionTitle: { fontSize: '18px', fontWeight: '800', marginBottom: '16px', color: 'var(--slate-900)', lineHeight: 1.4, paddingInlineStart: '12px', borderInlineStart: '4px solid var(--primary)' },
+  content: { padding: '18px 14px', animation: 'fadeInUp 0.32s cubic-bezier(0.22, 1, 0.36, 1)' },
+  sectionTitle: { fontSize: '16px', fontWeight: '700', marginBottom: '14px', color: 'var(--slate-900)', lineHeight: 1.4, paddingInlineStart: '10px', borderInlineStart: '3.5px solid var(--primary)' },
   card: {
     backgroundColor: '#fff',
-    borderRadius: 'var(--radius-lg)',
+    borderRadius: '16px',
     padding: '16px',
-    marginBottom: '16px',
-    boxShadow: 'var(--shadow-md)',
+    marginBottom: '14px',
+    boxShadow: '0 2px 10px -3px rgba(15, 23, 42, 0.07), 0 1px 3px rgba(15, 23, 42, 0.04)',
     border: '1px solid var(--slate-200)',
     transition: 'var(--transition)',
   },
-  machineName: { fontWeight: '800', fontSize: '16px', margin: '0 0 14px 0', color: 'var(--slate-800)' },
-  row: { display: 'flex', gap: '12px', flexWrap: 'wrap' },
+  machineName: { fontWeight: '700', fontSize: '15.5px', margin: '0 0 12px 0', color: 'var(--slate-800)' },
+  row: { display: 'flex', gap: '10px', flexWrap: 'wrap' },
   fieldGroup: { flex: 1, minWidth: '80px' },
-  label: { display: 'block', fontSize: '13px', color: 'var(--slate-500)', marginBottom: '6px', fontWeight: '700' },
-  input3d: { 
+  label: { display: 'block', fontSize: '12.5px', color: 'var(--slate-500)', marginBottom: '5px', fontWeight: '600' },
+  input3d: {
     width: '100%',
-    padding: '12px 14px',
-    fontSize: '18px',
-    borderRadius: 'var(--radius-md)',
-    border: '2px solid var(--slate-200)',
+    height: '48px',
+    padding: '10px 12px',
+    fontSize: '17px',
+    borderRadius: '12px',
+    border: '1.5px solid var(--slate-200)',
     textAlign: 'center',
     outline: 'none',
     boxSizing: 'border-box',
-    backgroundColor: '#fff',
+    backgroundColor: '#f8fafc',
     fontWeight: '700',
+    fontVariantNumeric: 'tabular-nums',
     color: 'var(--slate-900)',
     transition: 'var(--transition)',
   },
@@ -2690,12 +2669,13 @@ const styles = {
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    backdropFilter: 'blur(12px)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
+    backdropFilter: 'blur(14px)',
+    WebkitBackdropFilter: 'blur(14px)',
     padding: '12px 16px calc(12px + env(safe-area-inset-bottom, 0px))',
     display: 'flex',
-    gap: '12px',
-    boxShadow: '0 -4px 20px rgba(0,0,0,0.06)',
+    gap: '10px',
+    boxShadow: '0 -6px 24px rgba(15, 23, 42, 0.08)',
     borderTop: '1px solid var(--slate-200)',
     maxWidth: '500px',
     margin: '0 auto',
@@ -2703,50 +2683,55 @@ const styles = {
   },
   saveBtn: {
     flex: 1,
-    padding: '14px',
-    backgroundColor: 'var(--primary)',
+    padding: '13px',
+    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
     color: C.white,
     border: 'none',
-    borderRadius: 'var(--radius-md)',
+    borderRadius: '13px',
     fontSize: '15px',
     cursor: 'pointer',
     fontWeight: '700',
-    boxShadow: '0 4px 12px rgba(79, 70, 229, 0.2)',
+    boxShadow: '0 6px 16px -4px rgba(79, 70, 229, 0.38)',
   },
   closeBtn: {
     flex: 1,
-    padding: '14px',
-    backgroundColor: 'var(--danger)',
+    padding: '13px',
+    background: 'linear-gradient(135deg, #e11d48 0%, #f43f5e 100%)',
     color: C.white,
     border: 'none',
-    borderRadius: 'var(--radius-md)',
+    borderRadius: '13px',
     fontSize: '15px',
     cursor: 'pointer',
     fontWeight: '700',
-    boxShadow: '0 4px 12px rgba(244, 63, 94, 0.2)',
+    boxShadow: '0 6px 16px -4px rgba(225, 29, 72, 0.34)',
   },
   startContainer: {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    height: '70vh',
-    gap: '24px',
-    padding: '0 24px',
-    animation: 'fadeInUp 0.6s ease-out',
+    minHeight: '72vh',
+    gap: '18px',
+    margin: '24px 16px',
+    padding: '32px 24px',
+    backgroundColor: '#fff',
+    borderRadius: '22px',
+    border: '1px solid var(--slate-200)',
+    boxShadow: 'var(--shadow-lg)',
+    animation: 'fadeInUp 0.5s cubic-bezier(0.22, 1, 0.36, 1)',
   },
-  startDate: { fontSize: '18px', color: 'var(--slate-500)', fontWeight: '700' },
-  startTime: { fontSize: '44px', color: 'var(--slate-900)', fontWeight: '800' },
+  startDate: { fontSize: '16px', color: 'var(--slate-500)', fontWeight: '600', textAlign: 'center' },
+  startTime: { fontSize: '42px', color: 'var(--slate-900)', fontWeight: '800', fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em' },
   startBtn: {
-    padding: '18px 60px',
-    backgroundColor: 'var(--primary)',
+    padding: '16px 56px',
+    background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
     color: C.white,
     border: 'none',
-    borderRadius: 'var(--radius-lg)',
-    fontSize: '20px',
+    borderRadius: '16px',
+    fontSize: '18px',
     cursor: 'pointer',
-    fontWeight: '800',
-    boxShadow: '0 10px 25px rgba(79, 70, 229, 0.35)',
+    fontWeight: '700',
+    boxShadow: '0 12px 28px -6px rgba(79, 70, 229, 0.45)',
     transition: 'var(--transition)',
   },
   walletTransferBtn: {

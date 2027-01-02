@@ -67,7 +67,7 @@ html.a11y-focus :focus-visible { outline: 4px solid #f59e0b !important; outline-
   border-radius: 22px 22px 0 0;
   padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.3);
-  font-family: 'Cairo', sans-serif;
+  font-family: var(--font-sans);
 }
 @media (min-width: 520px) {
   .a11y-backdrop { align-items: center; }
@@ -128,7 +128,7 @@ html.a11y-focus :focus-visible { outline: 4px solid #f59e0b !important; outline-
   position: fixed; left: 12px; z-index: 9998;
   height: 44px; padding: 0 18px; border-radius: 22px;
   border: 2px solid #fff; background: #0f172a; color: #fff;
-  font-family: 'Cairo', sans-serif; font-size: 16px; font-weight: 800;
+  font-family: var(--font-sans); font-size: 16px; font-weight: 800;
   display: flex; align-items: center; gap: 8px; cursor: pointer;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.35);
   -webkit-tap-highlight-color: transparent;
@@ -141,7 +141,7 @@ html.a11y-focus :focus-visible { outline: 4px solid #f59e0b !important; outline-
 .a11y-nav {
   width: 100%; min-height: 60px; margin-bottom: 8px; border-radius: 14px; cursor: pointer;
   display: flex; align-items: center; justify-content: center; gap: 10px;
-  font-family: 'Cairo', sans-serif; font-size: 18px; font-weight: 800;
+  font-family: var(--font-sans); font-size: 18px; font-weight: 800;
 }
 .a11y-nav--plain { border: 2px solid #e2e8f0; background: #f8fafc; color: #334155; }
 .a11y-nav--primary { border: 0; background: #4f46e5; color: #fff; }

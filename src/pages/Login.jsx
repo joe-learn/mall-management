@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { friendlyAuthError } from '../authErrors'
-import { APP_VERSION } from '../version'
-import { AlertIcon, EyeIcon, EyeOffIcon, LockIcon, MailIcon, WifiOffIcon } from '../components/AuthIcons'
+import { AlertIcon, CloseIcon, EyeIcon, EyeOffIcon, LockIcon, MailIcon, WhatsAppIcon, WifiOffIcon } from '../components/AuthIcons'
 import kashefLogo from '../assets/kashef.jpeg'
 import './auth.css'
 
@@ -13,6 +12,13 @@ const IDLE_KEY = 'mall-idle-logout'
 const safeGet = (store, key) => { try { return store.getItem(key) } catch { return null } }
 const safeSet = (store, key, v) => { try { store.setItem(key, v) } catch { /* ignore */ } }
 const safeDel = (store, key) => { try { store.removeItem(key) } catch { /* ignore */ } }
+
+function getGreeting() {
+  const hour = new Date().getHours()
+  if (hour >= 5 && hour < 12) return 'صباح الخير'
+  if (hour >= 12 && hour < 17) return 'يومك سعيد'
+  return 'مساء الخير'
+}
 
 function useOnline() {
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine !== false)
@@ -39,6 +45,8 @@ export default function Login() {
     if (v) safeDel(sessionStorage, IDLE_KEY)
     return !!v
   })
+  const [greeting] = useState(getGreeting)
+  const [focusedField, setFocusedField] = useState(null)
   const online = useOnline()
   const { signIn } = useAuth()
   const emailRef = useRef(null)
@@ -68,9 +76,17 @@ export default function Login() {
 
   const checkCaps = e => setCaps(!!e.getModifierState?.('CapsLock'))
   const alertKind = error?.kind === 'network' || error?.kind === 'limit' ? ' auth-alert--warn' : ''
+  const isReady = !loading && !!email && !!password && online
 
   return (
     <main className="auth-page">
+      <div className="auth-bg" aria-hidden="true">
+        <span className="auth-orb auth-orb--1" />
+        <span className="auth-orb auth-orb--2" />
+        <span className="auth-orb auth-orb--3" />
+        <span className="auth-grid" />
+      </div>
+
       {!online && (
         <div className="auth-offline" role="status">
           <WifiOffIcon style={{ width: 18, height: 18, verticalAlign: '-3px', marginInlineEnd: 6 }} />
@@ -78,9 +94,16 @@ export default function Login() {
         </div>
       )}
 
-      <div className="auth-card">
+      <div className={'auth-card' + (loading ? ' auth-card--busy' : '')}>
         <header className="auth-brand">
-          <img className="auth-logo" src={kashefLogo} alt="" />
+          <div className="auth-greeting">
+            <span className="auth-greeting-dot" aria-hidden="true" />
+            <span>{greeting}</span>
+          </div>
+          <div className="auth-logo-wrap">
+            <span className="auth-logo-ring" aria-hidden="true" />
+            <img className="auth-logo" src={kashefLogo} alt="كاشف باي" />
+          </div>
           <h1 className="auth-title">كاشف باي</h1>
           <p className="auth-sub">سجّل دخولك لإدارة ورديتك اليومية</p>
         </header>
@@ -93,7 +116,7 @@ export default function Login() {
         )}
 
         <form className="auth-form" onSubmit={handleLogin} noValidate={false}>
-          <div>
+          <div className={'auth-field' + (focusedField === 'email' ? ' auth-field--active' : '')}>
             <label className="auth-label" htmlFor="login-email">البريد الإلكتروني</label>
             <div className="auth-control">
               <MailIcon className="auth-icon" />
@@ -104,11 +127,22 @@ export default function Login() {
                 placeholder="name@example.com" value={email}
                 aria-invalid={error?.kind === 'creds' || undefined}
                 onChange={e => setEmail(e.target.value)}
+                onFocus={() => setFocusedField('email')}
+                onBlur={() => setFocusedField(prev => (prev === 'email' ? null : prev))}
               />
+              {email && (
+                <button
+                  type="button" className="auth-clear"
+                  onClick={() => { setEmail(''); emailRef.current?.focus() }}
+                  aria-label="مسح البريد الإلكتروني"
+                >
+                  <CloseIcon />
+                </button>
+              )}
             </div>
           </div>
 
-          <div>
+          <div className={'auth-field' + (focusedField === 'password' ? ' auth-field--active' : '')}>
             <label className="auth-label" htmlFor="login-password">كلمة السر</label>
             <div className="auth-control">
               <LockIcon className="auth-icon" />
@@ -119,7 +153,9 @@ export default function Login() {
                 placeholder="••••••••" value={password}
                 aria-invalid={error?.kind === 'creds' || undefined}
                 onChange={e => setPassword(e.target.value)}
-                onKeyUp={checkCaps} onKeyDown={checkCaps} onBlur={() => setCaps(false)}
+                onFocus={() => setFocusedField('password')}
+                onKeyUp={checkCaps} onKeyDown={checkCaps}
+                onBlur={() => { setCaps(false); setFocusedField(prev => (prev === 'password' ? null : prev)) }}
               />
               <button
                 type="button" className="auth-eye" onClick={() => setShowPw(v => !v)}
@@ -145,7 +181,7 @@ export default function Login() {
             </div>
           )}
 
-          <button className="btn btn-primary auth-submit" type="submit" disabled={loading || !email || !password}>
+          <button className={'btn btn-primary auth-submit' + (isReady ? ' auth-submit--ready' : '')} type="submit" disabled={loading || !email || !password}>
             {loading ? (<><span className="auth-spinner" aria-hidden="true" />جاري الدخول...</>) : 'تسجيل الدخول'}
           </button>
         </form>
@@ -155,11 +191,18 @@ export default function Login() {
           <p>كلّم الأدمن وهو يعيّن لك كلمة سر جديدة. وهتختار كلمة سر خاصة بيك أول ما تدخل.</p>
         </details>
 
-        <footer className="auth-foot">
-          <span className={'auth-dot' + (online ? '' : ' auth-dot--off')} aria-hidden="true" />
-          <span>{online ? 'متصل' : 'غير متصل'}</span>
-          <span aria-hidden="true">·</span>
-          <span dir="ltr">v{APP_VERSION}</span>
+        <footer className="auth-foot" dir="ltr">
+          <span className="auth-credit-label">Created by</span>
+          <a
+            className="auth-credit-link"
+            href="https://wa.me/201068012917"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="تواصل مع Youssef Negm عبر واتساب"
+          >
+            <WhatsAppIcon className="auth-wa-icon" />
+            <span>Youssef Negm</span>
+          </a>
         </footer>
       </div>
     </main>
